@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>MY RIMUT — Android APK &amp; iPhone Web App</title>
+  <meta name="description" content="Unduh aplikasi Android MY RIMUT (APK) atau pasang versi iPhone (PWA Safari) dari satu tautan resmi Pondok Pesantren Riyadlul Muttaqien." />
+  <meta name="theme-color" content="#0d4a36" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MY RIMUT" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./assets/icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --emerald-950: #06281d;
+      --emerald-900: #0d4a36;
+      --emerald-800: #146248;
+      --emerald-50: #edf7f2;
+      --gold-600: #b88a1e;
+      --gold-400: #e0b84f;
+      --gold-50: #fdf8e8;
+      --ivory: #f8f7f2;
+      --ink: #17211d;
+      --muted: #52625c;
+      --border: #dce4e0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      background: var(--ivory);
+      color: var(--ink);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    .hero {
+      background: linear-gradient(160deg, var(--emerald-950) 0%, var(--emerald-900) 58%, var(--emerald-800) 100%);
+      color: #fff;
+      padding: calc(44px + env(safe-area-inset-top)) 20px 66px;
+      text-align: center;
+    }
+    .hero-inner { max-width: 720px; margin: 0 auto; }
+    .app-icon {
+      width: 78px;
+      height: 78px;
+      margin: 0 auto 16px;
+      border-radius: 20px;
+      border: 2px solid rgba(224, 184, 79, 0.55);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+      display: block;
+    }
+    .eyebrow {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--gold-400);
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-size: clamp(32px, 6vw, 46px);
+      line-height: 1.15;
+      margin-bottom: 10px;
+    }
+    .subtitle {
+      font-size: 15px;
+      color: rgba(255, 255, 255, 0.88);
+      max-width: 540px;
+      margin: 0 auto 18px;
+    }
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 22px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold-400); }
+    .cta-group {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 15px;
+      min-height: 50px;
+      padding: 13px 24px;
+      border-radius: 14px;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: var(--gold-400);
+      color: var(--emerald-950);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+    }
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+    }
+    .btn[aria-disabled="true"] { opacity: 0.6; pointer-events: none; }
+    .container {
+      max-width: 740px;
+      margin: -34px auto calc(42px + env(safe-area-inset-bottom));
+      padding: 0 16px;
+      position: relative;
+      z-index: 2;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      margin-bottom: 14px;
+      box-shadow: 0 8px 24px rgba(13, 74, 54, 0.06);
+    }
+    .card.highlight {
+      border: 2px solid var(--emerald-800);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+      background: var(--emerald-50);
+      color: var(--emerald-900);
+    }
+    .badge.gold { background: var(--gold-50); color: #6e500a; }
+    .card h2 {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--emerald-900);
+      margin-bottom: 8px;
+    }
+    .notes {
+      background: var(--emerald-50);
+      border-radius: 12px;
+      padding: 13px;
+      font-size: 14px;
+      white-space: pre-line;
+      color: var(--emerald-950);
+    }
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+    .steps {
+      list-style: none;
+      display: grid;
+      gap: 10px;
+      counter-reset: step;
+      margin-top: 8px;
+    }
+    .steps li {
+      display: flex;
+      gap: 11px;
+      align-items: flex-start;
+      font-size: 14px;
+    }
+    .steps li::before {
+      counter-increment: step;
+      content: counter(step);
+      flex: 0 0 25px;
+      height: 25px;
+      border-radius: 50%;
+      background: var(--emerald-900);
+      color: #fff;
+      font-weight: 700;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 2px;
+    }
+    .tip {
+      margin-top: 12px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      background: var(--gold-50);
+      border: 1px solid #eed99f;
+      font-size: 13px;
+      color: #5c4308;
+    }
+    .device-notice {
+      display: none;
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--gold-400);
+      font-weight: 600;
+    }
+    footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 8px 16px calc(32px + env(safe-area-inset-bottom));
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <img class="app-icon" src="./assets/icons/apple-touch-icon.png" alt="Logo MY RIMUT" />
+      <div class="eyebrow">Pondok Pesantren Riyadlul Muttaqien</div>
+      <h1>MY RIMUT</h1>
+      <p class="subtitle">
+        Satu tautan resmi untuk pengguna <strong>Android (APK)</strong> dan <strong>iPhone / iPad (Web App PWA)</strong> — tersinkron langsung real-time dengan server Firebase pesantren.
+      </p>
+      <div class="version-pill">
+        <span class="dot"></span>
+        <span id="version-label">Memuat versi terbaru...</span>
+      </div>
+      <div class="cta-group" id="cta-group">
+        <a id="download-btn" class="btn btn-primary" href="#" aria-disabled="true">
+          <span id="download-btn-text">Download APK Android</span>
+        </a>
+        <a id="ios-btn" class="btn btn-secondary" href="./app/">
+          <span>Buka Web App (iPhone / Desktop)</span>
+        </a>
+      </div>
+      <div id="device-notice" class="device-notice"></div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card" id="iphone-card">
+      <span class="badge gold">Untuk Pengguna iPhone &amp; iPad (iOS)</span>
+      <h2>Pasang MY RIMUT di Layar Utama iPhone (Gratis Tanpa App Store)</h2>
+      <p style="font-size:14px;color:var(--muted);">
+        Karena iPhone tidak dapat memasang file <strong>.APK</strong> Android, gunakan <strong>MY RIMUT Web App (PWA)</strong> yang berisi fitur lengkap (termasuk login Google, pengumuman, jadwal sholat &amp; adzan offline, quotes, artikel mini, tagihan, penilaian, dan panel input Admin/Ustaz/Super Admin).
+      </p>
+      <ol class="steps">
+        <li>Tekan tombol <strong>Buka Web App (iPhone)</strong> di atas menggunakan browser <strong>Safari</strong>.</li>
+        <li>Di Safari, ketuk ikon <strong>Bagikan</strong> (kotak dengan panah ke atas di bagian bawah layar).</li>
+        <li>Pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>, lalu ketuk <strong>Tambah</strong>.</li>
+      </ol>
+      <div class="tip">
+        Ikon <strong>MY RIMUT</strong> akan muncul di layar utama iPhone seperti aplikasi asli dan datanya langsung tersinkron dua arah dengan HP Android!
+      </div>
+    </section>
+
+    <section class="card" id="android-card">
+      <span class="badge">Untuk Pengguna Android</span>
+      <h2>Cara Pasang &amp; Perbarui APK Android</h2>
+      <ol class="steps">
+        <li>Tekan tombol <strong>Download APK Android</strong> hingga file selesai diunduh.</li>
+        <li>Buka file APK dari notifikasi HP atau folder <strong>Download</strong>.</li>
+        <li>Jika diminta, aktifkan izin <strong>&ldquo;Izinkan dari sumber ini&rdquo;</strong> untuk browser Anda.</li>
+        <li>Tekan <strong>Instal</strong> (atau <strong>Perbarui</strong> bila versi lama sudah terpasang).</li>
+      </ol>
+      <div class="tip">
+        Notifikasi pembaruan di aplikasi Android hanya muncul bila Admin atau Super Admin mengaktifkan saklar <strong>Bagikan Update ke Semua Akun</strong>.
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Catatan Rilis Terbaru</h2>
+      <div id="release-notes" class="notes">Memeriksa informasi rilis terbaru dari server...</div>
+      <div class="meta-row">
+        <span>Tanggal rilis: <strong id="published-date">-</strong></span>
+        <span>Kode versi: <strong id="version-code">-</strong></span>
+        <span>Platform: <strong>Android 7.0+ &amp; iOS Safari PWA</strong></span>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    &copy; 2026 MY RIMUT — Pondok Pesantren Riyadlul Muttaqien &bull; Android APK &amp; iPhone Web App (PWA)
+  </footer>
+
+  <script>
+    (async function () {
+      const ua = navigator.userAgent || '';
+      const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isAndroid = /Android/i.test(ua);
+
+      const ctaGroup = document.getElementById('cta-group');
+      const dlBtn = document.getElementById('download-btn');
+      const iosBtn = document.getElementById('ios-btn');
+      const noticeEl = document.getElementById('device-notice');
+      const iphoneCard = document.getElementById('iphone-card');
+      const androidCard = document.getElementById('android-card');
+
+      if (isIOS) {
+        iosBtn.className = 'btn btn-primary';
+        iosBtn.textContent = 'Buka Aplikasi MY RIMUT (iPhone)';
+        dlBtn.className = 'btn btn-secondary';
+        ctaGroup.insertBefore(iosBtn, dlBtn);
+        iphoneCard.classList.add('highlight');
+        iphoneCard.parentNode.insertBefore(iphoneCard, androidCard);
+        noticeEl.style.display = 'block';
+        noticeEl.textContent = 'Perangkat iPhone/iPad terdeteksi — disarankan langsung membuka & memasang Web App (PWA).';
+      } else if (isAndroid) {
+        androidCard.classList.add('highlight');
+        noticeEl.style.display = 'block';
+        noticeEl.textContent = 'Perangkat Android terdeteksi — silakan tekan Download APK Android.';
+      }
+
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      }
+
+      const versionLabel = document.getElementById('version-label');
+      const notesEl = document.getElementById('release-notes');
+      const dateEl = document.getElementById('published-date');
+      const codeEl = document.getElementById('version-code');
+      const dlText = document.getElementById('download-btn-text');
+
+      try {
+        const res = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const vName = data.versionName || '1.0';
+        const vCode = data.versionCode || 1;
+        versionLabel.textContent = 'Versi Terbaru: v' + vName + ' (Kode ' + vCode + ')';
+        notesEl.textContent = data.releaseNotes || 'Pembaruan performa dan stabilitas aplikasi.';
+        dateEl.textContent = data.publishedDate || '-';
+        codeEl.textContent = String(vCode);
+
+        if (data.apkDownloadUrl && data.apkDownloadUrl.startsWith('https://')) {
+          dlBtn.href = data.apkDownloadUrl;
+          dlBtn.setAttribute('aria-disabled', 'false');
+          dlText.textContent = 'Download APK v' + vName;
+        } else {
+          dlText.textContent = 'Tautan APK Sedang Disiapkan';
+        }
+        if (data.webAppUrl && data.webAppUrl.startsWith('https://')) {
+          iosBtn.href = './app/';
+        }
+      } catch (e) {
+        versionLabel.textContent = 'Informasi versi tidak tersedia';
+        notesEl.textContent = 'Silakan muat ulang halaman atau cek rilis terbaru di halaman GitHub Releases.';
+      }
+    })();
+  </script>
+</body>
+</html>
