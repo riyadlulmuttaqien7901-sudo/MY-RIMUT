@@ -9,8 +9,8 @@ private const val TAG = "AppCheckHelper"
 
 /**
  * Mengonfigurasi Firebase App Check sebelum UI Compose, ViewModel, atau panggilan jaringan
- * Firestore/Auth dijalankan. Pemilihan provider didelegasikan ke varian build (`debug`/`release`)
- * agar dependensi Debug Provider tidak ikut masuk ke APK rilis produksi.
+ * Firestore/Auth dijalankan. Pemilihan provider didelegasikan ke varian build:
+ * Debug Provider (`debug`) dan Play Integrity Provider (`release`).
  */
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {

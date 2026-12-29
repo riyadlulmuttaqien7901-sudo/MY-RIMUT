@@ -14,8 +14,9 @@ class MyRimutApp : Application() {
         private set
     lateinit var repository: MyRimutRepository
         private set
-    lateinit var cloudRepository: CloudRepository
-        private set
+    val cloudRepository: CloudRepository by lazy {
+        CloudRepository(this)
+    }
     lateinit var prefsManager: PrayerPrefsManager
         private set
 
@@ -36,19 +37,25 @@ class MyRimutApp : Application() {
         runCatching {
             val initialized = FirebaseApp.getApps(this).isNotEmpty() ||
                 FirebaseApp.initializeApp(this) != null
+            val dbId = runCatching { getString(R.string.firestore_database_id) }.getOrNull()
             if (!initialized) {
                 isFirebaseReady = false
                 firebaseInitError = "File app/google-services.json belum terpasang di APK ini."
                 Log.e("MyRimutApp", "FirebaseApp gagal diinisialisasi: google-services.json tidak tersedia.")
+            } else if (dbId.isNullOrBlank()) {
+                isFirebaseReady = false
+                firebaseInitError = "Resource firestore_database_id belum tersedia di APK ini."
+                Log.e("MyRimutApp", "firestore_database_id kosong atau tidak ditemukan.")
             } else {
-                cloudRepository = CloudRepository(this)
+                // CloudRepository (Firestore/Auth) dibuat secara lazy agar App Check
+                // selalu terpasang terlebih dahulu di MainActivity.onCreate().
                 isFirebaseReady = true
                 firebaseInitError = null
             }
         }.onFailure { err ->
             isFirebaseReady = false
             firebaseInitError = err.message ?: err.javaClass.simpleName
-            Log.e("MyRimutApp", "Inisialisasi Firebase/CloudRepository gagal", err)
+            Log.e("MyRimutApp", "Inisialisasi Firebase gagal", err)
         }
 
         runCatching {
