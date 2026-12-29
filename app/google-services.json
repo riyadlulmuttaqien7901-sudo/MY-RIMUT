@@ -7,12 +7,49 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:439022135976:android:831dc6b44b3fff78d1709d",
+        "android_client_info": {
+          "package_name": "id.riyadlulmuttaqien.myrimut.fjpcgi"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "439022135976-dvcik3dhj94hrcih0h6cj21ahc7fgdlg.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCHUEaOuUrLi3ct1Je6W1oJgz59yUSp0iI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "439022135976-dvcik3dhj94hrcih0h6cj21ahc7fgdlg.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:439022135976:android:55920c4fc7a2b1a8d1709d",
         "android_client_info": {
           "package_name": "id.riyadlulmuttaqien.myrimut.idwozv"
         }
       },
       "oauth_client": [
+        {
+          "client_id": "439022135976-gv92ioifjojmb2rqq7c5b3geapakjeq9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "id.riyadlulmuttaqien.myrimut.idwozv",
+            "certificate_hash": "f776b58b1c8fa0ed219e0470167b754cebf5afbf"
+          }
+        },
         {
           "client_id": "439022135976-o0dpqpcqqasdi5cbbqakvpb1jv1j3kop.apps.googleusercontent.com",
           "client_type": 1,
