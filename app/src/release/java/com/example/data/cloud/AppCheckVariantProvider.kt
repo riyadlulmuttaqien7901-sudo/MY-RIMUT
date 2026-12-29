@@ -2,15 +2,18 @@ package com.example.data.cloud
 
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 
-private const val TAG = "AppCheckHelper"
+private const val PROVIDER_NAME = "PlayIntegrity"
 
-internal fun installVariantAppCheckProvider(context: Context, intent: Intent?) {
+internal fun installVariantAppCheckOnApplicationStart(context: Context): String {
     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
         PlayIntegrityAppCheckProviderFactory.getInstance()
     )
-    Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed for release build.")
+    return PROVIDER_NAME
+}
+
+internal fun installVariantAppCheckProvider(context: Context, intent: Intent?): String {
+    return installVariantAppCheckOnApplicationStart(context)
 }

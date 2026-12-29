@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.util.Log
 import com.example.data.cloud.CloudRepository
+import com.example.data.cloud.configureAppCheckForApplication
 import com.example.data.local.MyRimutDatabase
 import com.example.data.local.PrayerPrefsManager
 import com.example.data.repository.MyRimutRepository
@@ -48,7 +49,9 @@ class MyRimutApp : Application() {
                 Log.e("MyRimutApp", "firestore_database_id kosong atau tidak ditemukan.")
             } else {
                 // CloudRepository (Firestore/Auth) dibuat secara lazy agar App Check
-                // selalu terpasang terlebih dahulu di MainActivity.onCreate().
+                // selalu terpasang terlebih dahulu. Khusus Release, Play Integrity
+                // dipasang di sini; pada Debug, inisialisasi menunggu MainActivity.onCreate().
+                configureAppCheckForApplication(this)
                 isFirebaseReady = true
                 firebaseInitError = null
             }

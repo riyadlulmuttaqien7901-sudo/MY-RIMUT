@@ -8,11 +8,17 @@ import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 
 private const val TAG = "AppCheckHelper"
+private const val PROVIDER_NAME = "Debug"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 
-internal fun installVariantAppCheckProvider(context: Context, intent: Intent?) {
+internal fun installVariantAppCheckOnApplicationStart(context: Context): String? {
+    // Debug provider harus menunggu MainActivity agar dapat membaca extra token dari launch Intent.
+    return null
+}
+
+internal fun installVariantAppCheckProvider(context: Context, intent: Intent?): String {
     val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
     if (!debugToken.isNullOrEmpty()) {
         val persistenceKey = FirebaseApp.getInstance().persistenceKey
@@ -32,5 +38,5 @@ internal fun installVariantAppCheckProvider(context: Context, intent: Intent?) {
     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
         DebugAppCheckProviderFactory.getInstance()
     )
-    Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+    return PROVIDER_NAME
 }
