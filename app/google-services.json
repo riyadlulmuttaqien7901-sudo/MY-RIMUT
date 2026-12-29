@@ -43,6 +43,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "439022135976-gv92ioifjojmb2rqq7c5b3geapakjeq9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "id.riyadlulmuttaqien.myrimut.idwozv",
+            "certificate_hash": "f776b58b1c8fa0ed219e0470167b754cebf5afbf"
+          }
+        },
+        {
           "client_id": "439022135976-o0dpqpcqqasdi5cbbqakvpb1jv1j3kop.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
