@@ -8,6 +8,10 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import com.example.data.raport.RaportSemesterSummary
+import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStream
 
 object ExportHelper {
@@ -134,7 +138,8 @@ object ExportHelper {
         penilaianRows: List<Triple<String, String, String>>,
         hafalanRows: List<Pair<String, String>>,
         pembinaanNotes: List<String>,
-        keuanganRows: List<Pair<String, String>>
+        keuanganRows: List<Pair<String, String>>,
+        ttl: String = ""
     ): Boolean {
         return try {
             val document = PdfDocument()
@@ -183,14 +188,15 @@ object ExportHelper {
             drawHeader()
 
             drawSection("A. IDENTITAS SANTRI")
-            val idRows = listOf(
-                "Nama Lengkap" to studentName,
-                "NIS / Kelas" to "$nis  •  Kelas $kelas",
-                "Kelompok Kajian" to kelompokKajian.ifBlank { "-" },
-                "Ustaz Pembimbing" to ustazName.ifBlank { "-" },
-                "Wali Santri" to waliName.ifBlank { "-" },
-                "Rekap Kehadiran" to absensiSummary
-            )
+            val idRows = buildList {
+                add("Nama Lengkap" to studentName)
+                add("NIS / Kelas" to "$nis  •  Kelas $kelas")
+                if (ttl.isNotBlank()) add("Tempat, Tgl Lahir" to ttl)
+                add("Kelompok Kajian" to kelompokKajian.ifBlank { "-" })
+                add("Ustaz Pembimbing" to ustazName.ifBlank { "-" })
+                add("Wali Santri" to waliName.ifBlank { "-" })
+                add("Rekap Kehadiran" to absensiSummary)
+            }
             idRows.forEach { (k, v) ->
                 ensureSpace(16f)
                 canvas.drawText(k, 40f, y, boldBody)
@@ -315,6 +321,336 @@ object ExportHelper {
             context.contentResolver.openOutputStream(uri)?.use { out: OutputStream ->
                 document.writeTo(out)
             }
+            document.close()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Writes an official A4 Raport Semester PDF complete with student TTL, bordered 12 Fan Ilmu
+     * grades table, character scores, attendance summary, pembinaan notes, and signatures.
+     */
+    fun writeRaportSemesterPdf(
+        context: Context,
+        uri: Uri,
+        summary: RaportSemesterSummary,
+        absensiSummary: String,
+        pembinaanNotes: List<String> = emptyList(),
+        onlyStudied: Boolean = false
+    ): Boolean {
+        return try {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                renderRaportSemesterPdf(out, summary, absensiSummary, pembinaanNotes, onlyStudied)
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Renders the Raport Semester PDF to cache/reports and opens the Android share sheet
+     * (WhatsApp, Email, Drive, etc.) using FileProvider.
+     */
+    fun shareRaportSemesterPdf(
+        context: Context,
+        summary: RaportSemesterSummary,
+        absensiSummary: String,
+        pembinaanNotes: List<String> = emptyList(),
+        onlyStudied: Boolean = false
+    ): Boolean {
+        return try {
+            val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
+            val safeName = summary.santri.namaLengkap
+                .replace(Regex("[^A-Za-z0-9]+"), "_")
+                .trim('_')
+                .ifBlank { "Santri" }
+            val safeTa = summary.tahunAjaran.replace("/", "-")
+            val pdfFile = File(reportsDir, "Raport_${safeName}_${summary.semester}_${safeTa}.pdf")
+            FileOutputStream(pdfFile).use { out ->
+                val ok = renderRaportSemesterPdf(out, summary, absensiSummary, pembinaanNotes, onlyStudied)
+                if (!ok) return false
+            }
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Raport Semester ${summary.semester} - ${summary.santri.namaLengkap}")
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Berikut terlampir PDF Raport Semester ${summary.semester} (${summary.tahunAjaran}) atas nama ${summary.santri.namaLengkap} (${summary.santri.nis}) dari Pondok Pesantren Riyadlul Muttaqien."
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Kirim PDF Raport Semester").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            Toast.makeText(context, "Gagal membagikan PDF raport.", Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
+
+    private fun renderRaportSemesterPdf(
+        outputStream: OutputStream,
+        summary: RaportSemesterSummary,
+        absensiSummary: String,
+        pembinaanNotes: List<String>,
+        onlyStudied: Boolean
+    ): Boolean {
+        return try {
+            val document = PdfDocument()
+            val pageW = 595f
+            val left = 32f
+            val right = 563f
+            val tableW = right - left
+
+            val headerBg = Paint().apply { color = Color.parseColor("#0B4F3A") }
+            val goldLine = Paint().apply { color = Color.parseColor("#D4AF37"); strokeWidth = 3f }
+            val sectionBg = Paint().apply { color = Color.parseColor("#E6F4EE") }
+            val tableHeaderBg = Paint().apply { color = Color.parseColor("#0E6248") }
+            val zebraBg = Paint().apply { color = Color.parseColor("#F4F8F5") }
+            val summaryBg = Paint().apply { color = Color.parseColor("#FFF8E1") }
+            val borderPaint = Paint().apply {
+                color = Color.parseColor("#C7D1CB")
+                style = Paint.Style.STROKE
+                strokeWidth = 0.7f
+            }
+            val whiteTitle = Paint().apply { color = Color.WHITE; textSize = 15f; isFakeBoldText = true; isAntiAlias = true }
+            val whiteSub = Paint().apply { color = Color.parseColor("#E6F4EE"); textSize = 9.2f; isAntiAlias = true }
+            val whiteHeader = Paint().apply { color = Color.WHITE; textSize = 8.6f; isFakeBoldText = true; isAntiAlias = true }
+            val sectionTitle = Paint().apply { color = Color.parseColor("#0B4F3A"); textSize = 10.5f; isFakeBoldText = true; isAntiAlias = true }
+            val bodyPaint = Paint().apply { color = Color.parseColor("#16211C"); textSize = 8.6f; isAntiAlias = true }
+            val boldBody = Paint().apply { color = Color.parseColor("#16211C"); textSize = 8.6f; isFakeBoldText = true; isAntiAlias = true }
+            val mutedPaint = Paint().apply { color = Color.parseColor("#53635B"); textSize = 8.2f; isAntiAlias = true }
+
+            var pageNum = 1
+            var page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+            var canvas = page.canvas
+            var y = 0f
+
+            fun drawKop() {
+                canvas.drawRect(0f, 0f, pageW, 84f, headerBg)
+                canvas.drawLine(0f, 84f, pageW, 84f, goldLine)
+                canvas.drawText("PONDOK PESANTREN RIYADLUL MUTTAQIEN", left, 32f, whiteTitle)
+                canvas.drawText("RAPORT SEMESTER SANTRI (12 FAN ILMU) • MY RIMUT", left, 49f, whiteSub)
+                canvas.drawText(
+                    "Tahun Ajaran ${summary.tahunAjaran}  •  Semester ${summary.semester}  |  Dicetak: ${Formatters.nowTimestampLabel()}",
+                    left,
+                    66f,
+                    whiteSub
+                )
+                y = 100f
+            }
+
+            fun ensureSpace(needed: Float) {
+                if (y + needed > 792f) {
+                    document.finishPage(page)
+                    pageNum++
+                    page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+                    canvas = page.canvas
+                    drawKop()
+                }
+            }
+
+            fun drawSection(title: String) {
+                ensureSpace(28f)
+                canvas.drawRect(left, y, right, y + 18f, sectionBg)
+                canvas.drawText(title, left + 8f, y + 12.5f, sectionTitle)
+                y += 24f
+            }
+
+            drawKop()
+
+            val santri = summary.santri
+            val ttlFormatted = buildString {
+                if (santri.tempatLahir.isNotBlank()) append(santri.tempatLahir)
+                if (santri.tanggalLahir.isNotBlank()) {
+                    if (isNotEmpty()) append(", ")
+                    append(Formatters.formatDateId(santri.tanggalLahir))
+                }
+            }.ifBlank { "Belum diisi" }
+
+            drawSection("A. IDENTITAS SANTRI")
+            val leftCol = listOf(
+                "Nama Lengkap" to santri.namaLengkap,
+                "NIS" to santri.nis,
+                "Tempat, Tgl Lahir" to ttlFormatted,
+                "Jenis Kelamin" to if (santri.jenisKelamin == "L") "Laki-laki (Putra)" else "Perempuan (Putri)"
+            )
+            val rightCol = listOf(
+                "Kelas / Tingkatan" to santri.kelas,
+                "Kelompok Kajian" to santri.kelompokKajian.ifBlank { "-" },
+                "Ustaz Pembimbing" to santri.ustazPengampuNama.ifBlank { "-" },
+                "Semester / TA" to "${summary.semester} • ${summary.tahunAjaran}"
+            )
+            for (i in leftCol.indices) {
+                ensureSpace(15f)
+                canvas.drawText(leftCol[i].first, left + 4f, y, boldBody)
+                canvas.drawText(": ${leftCol[i].second.take(28)}", left + 92f, y, bodyPaint)
+                canvas.drawText(rightCol[i].first, left + 275f, y, boldBody)
+                canvas.drawText(": ${rightCol[i].second.take(28)}", left + 365f, y, bodyPaint)
+                y += 14f
+            }
+            y += 6f
+
+            // Section B: Full bordered grades table
+            val rows = if (onlyStudied) {
+                summary.fanRows.filter { it.assessmentCount > 0 || it.isStudied }
+            } else {
+                summary.fanRows
+            }
+            drawSection("B. TABEL NILAI RAPORT SEMESTER (12 FAN ILMU)")
+
+            // Column boundaries summing to 531f (32..563)
+            val colX = floatArrayOf(left, left + 28f, left + 168f, left + 322f, left + 366f, left + 448f, right)
+            val colHeaders = listOf("No", "Fan Ilmu", "Kitab Rujukan", "Nilai", "Predikat", "Catatan / Keterangan")
+            val headerH = 22f
+            ensureSpace(headerH + 22f)
+            canvas.drawRect(left, y, right, y + headerH, tableHeaderBg)
+            for (c in colHeaders.indices) {
+                canvas.drawText(colHeaders[c], colX[c] + 5f, y + 14.5f, whiteHeader)
+            }
+            for (c in colX) {
+                canvas.drawLine(c, y, c, y + headerH, borderPaint)
+            }
+            canvas.drawRect(left, y, right, y + headerH, borderPaint)
+            y += headerH
+
+            var sumScores = 0
+            var countScores = 0
+            if (rows.isEmpty()) {
+                val rowH = 22f
+                canvas.drawRect(left, y, right, y + rowH, borderPaint)
+                canvas.drawText("Belum ada nilai pada semester ini.", left + 8f, y + 14f, mutedPaint)
+                y += rowH
+            } else {
+                rows.forEachIndexed { idx, row ->
+                    val rowH = 21f
+                    ensureSpace(rowH + 6f)
+                    if (idx % 2 == 1) {
+                        canvas.drawRect(left, y, right, y + rowH, zebraBg)
+                    }
+                    val nilaiText = row.averageScore?.toString() ?: "-"
+                    if (row.averageScore != null) {
+                        sumScores += row.averageScore
+                        countScores++
+                    }
+                    val kitabText = row.kitabNames.joinToString(", ").ifBlank { "-" }
+                    val noteText = when {
+                        row.assessmentCount > 0 -> "${row.assessmentCount} penilaian"
+                        row.isStudied -> "Sedang dikaji"
+                        else -> "Belum dinilai"
+                    }
+                    canvas.drawText("${idx + 1}", colX[0] + 8f, y + 13.5f, bodyPaint)
+                    canvas.drawText(row.fanIlmu.take(24), colX[1] + 5f, y + 13.5f, boldBody)
+                    canvas.drawText(kitabText.take(28), colX[2] + 5f, y + 13.5f, bodyPaint)
+                    canvas.drawText(nilaiText, colX[3] + 12f, y + 13.5f, boldBody)
+                    canvas.drawText(row.predikat.take(16), colX[4] + 5f, y + 13.5f, bodyPaint)
+                    canvas.drawText(noteText.take(18), colX[5] + 5f, y + 13.5f, mutedPaint)
+                    for (c in colX) {
+                        canvas.drawLine(c, y, c, y + rowH, borderPaint)
+                    }
+                    canvas.drawRect(left, y, right, y + rowH, borderPaint)
+                    y += rowH
+                }
+            }
+
+            // Summary footer row
+            val sumRowH = 23f
+            ensureSpace(sumRowH + 8f)
+            canvas.drawRect(left, y, right, y + sumRowH, summaryBg)
+            canvas.drawRect(left, y, right, y + sumRowH, borderPaint)
+            val avgDisplay = summary.semesterAverage?.toString() ?: (if (countScores > 0) (sumScores / countScores).toString() else "-")
+            canvas.drawText("JUMLAH / RATA-RATA AKHIR", colX[1] + 5f, y + 14.5f, boldBody)
+            canvas.drawText("Total: ${if (countScores > 0) sumScores else "-"}  (${summary.assessedFanCount}/12 Fan)", colX[2] + 5f, y + 14.5f, bodyPaint)
+            canvas.drawText(avgDisplay, colX[3] + 12f, y + 14.5f, sectionTitle)
+            canvas.drawText(summary.semesterPredikat.take(16), colX[4] + 5f, y + 14.5f, boldBody)
+            canvas.drawText("${summary.totalAssessments} data nilai", colX[5] + 5f, y + 14.5f, mutedPaint)
+            for (c in colX) {
+                canvas.drawLine(c, y, c, y + sumRowH, borderPaint)
+            }
+            y += sumRowH + 10f
+
+            // Section C: Character aspects
+            if (summary.avgAdab != null) {
+                drawSection("C. PEMBINAAN KARAKTER (5 ASPEK)")
+                val aspects = listOf(
+                    "Adab & Akhlak" to summary.avgAdab,
+                    "Ibadah & Disiplin" to summary.avgIbadah,
+                    "Keilmuan & Kitab" to summary.avgAkademik,
+                    "Hafalan Kitab/Qur'an" to summary.avgHafalan,
+                    "Kebersihan & Mandiri" to summary.avgKebersihan
+                )
+                val boxW = tableW / aspects.size
+                ensureSpace(34f)
+                aspects.forEachIndexed { idx, (label, score) ->
+                    val bx = left + idx * boxW
+                    canvas.drawRect(bx, y, bx + boxW, y + 30f, zebraBg)
+                    canvas.drawRect(bx, y, bx + boxW, y + 30f, borderPaint)
+                    canvas.drawText(label.take(17), bx + 5f, y + 11f, mutedPaint)
+                    canvas.drawText(score?.toString() ?: "-", bx + 5f, y + 24f, sectionTitle)
+                }
+                y += 40f
+            }
+
+            // Section D: Attendance & Pembinaan
+            drawSection("D. KEHADIRAN & CATATAN PEMBINAAN")
+            ensureSpace(20f)
+            canvas.drawText("Rekap Absensi: ${absensiSummary.ifBlank { "Belum ada catatan absensi." }}", left + 4f, y, boldBody)
+            y += 14f
+            if (pembinaanNotes.isEmpty()) {
+                canvas.drawText("Catatan Pembinaan: Tidak ada catatan pelanggaran (tertib).", left + 4f, y, bodyPaint)
+                y += 14f
+            } else {
+                pembinaanNotes.take(6).forEach { note ->
+                    ensureSpace(14f)
+                    canvas.drawText("• ${note.take(96)}", left + 6f, y, bodyPaint)
+                    y += 13f
+                }
+            }
+            if (summary.hafalanSummary.isNotEmpty()) {
+                y += 4f
+                ensureSpace(18f)
+                canvas.drawText("Setoran Hafalan Kitab (${summary.hafalanSummary.size} setoran):", left + 4f, y, boldBody)
+                y += 13f
+                summary.hafalanSummary.take(5).forEach { h ->
+                    ensureSpace(13f)
+                    canvas.drawText("• ${h.kitabNama} (${h.babBagian}) - Nilai ${h.nilai} [${h.status}]".take(96), left + 6f, y, bodyPaint)
+                    y += 12.5f
+                }
+            }
+            if (summary.latestCatatan.isNotBlank() || summary.latestTindakLanjut.isNotBlank()) {
+                y += 4f
+                ensureSpace(24f)
+                if (summary.latestCatatan.isNotBlank()) {
+                    canvas.drawText("Catatan Wali Kelas: ${summary.latestCatatan.take(92)}", left + 4f, y, bodyPaint)
+                    y += 13f
+                }
+                if (summary.latestTindakLanjut.isNotBlank()) {
+                    canvas.drawText("Tindak Lanjut: ${summary.latestTindakLanjut.take(92)}", left + 4f, y, mutedPaint)
+                    y += 13f
+                }
+            }
+
+            // Signature block
+            ensureSpace(88f)
+            val sigY = (y + 22f).coerceAtLeast(705f).coerceAtMost(745f)
+            canvas.drawText("Wali Kelas / Ustaz Pembimbing,", left + 16f, sigY, mutedPaint)
+            canvas.drawText("Mengetahui, Pimpinan Pesantren,", right - 185f, sigY, mutedPaint)
+            canvas.drawText("( ${santri.ustazPengampuNama.ifBlank { ".........................." }} )", left + 16f, sigY + 48f, boldBody)
+            canvas.drawText("( KH. M. Zainuddin )", right - 185f, sigY + 48f, boldBody)
+
+            document.finishPage(page)
+            document.writeTo(outputStream)
             document.close()
             true
         } catch (_: Exception) {

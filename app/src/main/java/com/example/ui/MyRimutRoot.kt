@@ -76,7 +76,6 @@ private fun visibleMenuItems(role: UserRole, cloudProfile: CloudUserProfile? = n
         NavMenuItem(AppRoute.SHOLAWAT, Icons.Outlined.AutoAwesome, "Ibadah & Dakwah"),
         NavMenuItem(AppRoute.PUSTAKA_KITAB, Icons.Outlined.LocalLibrary, "Keilmuan Pesantren"),
         NavMenuItem(AppRoute.KALKULATOR_SYARIAH, Icons.Outlined.Calculate, "Keilmuan Pesantren"),
-        NavMenuItem(AppRoute.QUOTES, Icons.Outlined.FormatQuote, "Ibadah & Dakwah"),
         NavMenuItem(AppRoute.KAJIAN_ISLAMI, Icons.Outlined.AutoStories, "Ibadah & Dakwah"),
         NavMenuItem(AppRoute.KEGIATAN, Icons.Outlined.Event, "Sistem & Laporan"),
         NavMenuItem(AppRoute.PENGUMUMAN, Icons.Outlined.Campaign, "Sistem & Laporan"),
@@ -92,7 +91,7 @@ private fun visibleMenuItems(role: UserRole, cloudProfile: CloudUserProfile? = n
                 listOf(
                     AppRoute.DASHBOARD, AppRoute.ALUMNI, AppRoute.KIRIMAN_UANG, AppRoute.PEMBANGUNAN,
                     AppRoute.JADWAL_SHOLAT, AppRoute.AL_QURAN, AppRoute.TAHLIL, AppRoute.BARZANJI,
-                    AppRoute.SHOLAWAT, AppRoute.QUOTES, AppRoute.KAJIAN_ISLAMI,
+                    AppRoute.SHOLAWAT, AppRoute.KAJIAN_ISLAMI,
                     AppRoute.KEGIATAN, AppRoute.PENGUMUMAN, AppRoute.PENGATURAN
                 )
             )
@@ -110,7 +109,7 @@ private fun visibleMenuItems(role: UserRole, cloudProfile: CloudUserProfile? = n
                 listOf(
                     AppRoute.DASHBOARD, AppRoute.JAMAAH, AppRoute.KIRIMAN_UANG, AppRoute.PEMBANGUNAN,
                     AppRoute.JADWAL_SHOLAT, AppRoute.AL_QURAN, AppRoute.TAHLIL, AppRoute.BARZANJI,
-                    AppRoute.SHOLAWAT, AppRoute.QUOTES, AppRoute.KAJIAN_ISLAMI,
+                    AppRoute.SHOLAWAT, AppRoute.KAJIAN_ISLAMI,
                     AppRoute.KEGIATAN, AppRoute.PENGUMUMAN, AppRoute.PENGATURAN
                 )
             )
@@ -440,7 +439,6 @@ fun MyRimutRoot(vm: MainViewModel, cloudProfile: CloudUserProfile? = null, onSig
                                 role = role,
                                 cloudProfile = cloudProfile
                             )
-                            AppRoute.QUOTES -> QuotesScreen(vm)
                             AppRoute.KAJIAN_ISLAMI -> KajianIslamiScreen(vm)
                             AppRoute.KEGIATAN -> KegiatanScreen(vm)
                             AppRoute.PENGUMUMAN -> PengumumanScreen(vm)

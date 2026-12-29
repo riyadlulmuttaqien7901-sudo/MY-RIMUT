@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -22,8 +24,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.Absensi
 import com.example.data.model.HafalanKitab
 import com.example.data.model.Kitab
+import com.example.data.model.Pembinaan
 import com.example.data.model.PenilaianSantri
 import com.example.data.model.Santri
 import com.example.data.raport.FanIlmuGradeRow
@@ -64,7 +68,9 @@ fun LazyListScope.raportSemesterTabItems(
     onSelectSemester: (String) -> Unit,
     onlyStudied: Boolean,
     onToggleOnlyStudied: (Boolean) -> Unit,
-    onCopiedMessage: (String) -> Unit
+    onCopiedMessage: (String) -> Unit,
+    allAbsensi: List<Absensi> = emptyList(),
+    allPembinaan: List<Pembinaan> = emptyList()
 ) {
     if (scopedSantri.isEmpty()) {
         item(key = "raport_empty_santri") {
@@ -182,6 +188,42 @@ fun LazyListScope.raportSemesterTabItems(
         val context = LocalContext.current
         @Suppress("DEPRECATION")
         val clipboard = LocalClipboardManager.current
+        val studentAbsensi = remember(allAbsensi, activeSantri.id) {
+            allAbsensi.filter { it.santriId == activeSantri.id || it.nis.equals(activeSantri.nis, ignoreCase = true) }
+        }
+        val absensiSummaryText = remember(studentAbsensi) {
+            if (studentAbsensi.isEmpty()) "Belum ada catatan absensi."
+            else {
+                val h = studentAbsensi.count { it.status.equals("Hadir", true) }
+                val i = studentAbsensi.count { it.status.equals("Izin", true) }
+                val s = studentAbsensi.count { it.status.equals("Sakit", true) }
+                val a = studentAbsensi.count { it.status.contains("Tanpa", true) || it.status.equals("Alfa", true) }
+                "Hadir: $h  •  Izin: $i  •  Sakit: $s  •  Alfa: $a"
+            }
+        }
+        val studentPembinaanNotes = remember(allPembinaan, activeSantri.id, activeSantri.namaLengkap) {
+            allPembinaan
+                .filter { it.santriId == activeSantri.id || it.santriNama.equals(activeSantri.namaLengkap, ignoreCase = true) }
+                .map { "${Formatters.formatShortDateId(it.tanggal)}: ${it.jenisPelanggaran} (${it.tingkat}) - ${it.tindakan} [${it.statusPenyelesaian}]" }
+        }
+        val pdfSaveLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/pdf")
+        ) { uri ->
+            if (uri != null) {
+                val ok = ExportHelper.writeRaportSemesterPdf(
+                    context = context,
+                    uri = uri,
+                    summary = summary,
+                    absensiSummary = absensiSummaryText,
+                    pembinaanNotes = studentPembinaanNotes,
+                    onlyStudied = onlyStudied
+                )
+                onCopiedMessage(
+                    if (ok) "PDF Raport Semester berhasil disimpan."
+                    else "Gagal menyimpan PDF Raport Semester."
+                )
+            }
+        }
 
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -318,6 +360,43 @@ fun LazyListScope.raportSemesterTabItems(
                 ) {
                     Button(
                         onClick = {
+                            ExportHelper.shareRaportSemesterPdf(
+                                context = context,
+                                summary = summary,
+                                absensiSummary = absensiSummaryText,
+                                pembinaanNotes = studentPembinaanNotes,
+                                onlyStudied = onlyStudied
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Gold500, contentColor = InkDark),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("raport_share_pdf_btn")
+                    ) {
+                        Icon(Icons.Outlined.PictureAsPdf, contentDescription = "Kirim PDF raport", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Kirim PDF", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val safeName = summary.santri.namaLengkap.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Santri" }
+                            val safeTa = summary.tahunAjaran.replace("/", "-")
+                            pdfSaveLauncher.launch("Raport_${safeName}_${summary.semester}_${safeTa}.pdf")
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("raport_save_pdf_btn")
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = "Simpan PDF raport", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Simpan PDF")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
                             val text = RaportSemesterEngine.formatShareText(summary, onlyStudied)
                             ExportHelper.shareTextWhatsAppOrChooser(
                                 context,
@@ -325,12 +404,13 @@ fun LazyListScope.raportSemesterTabItems(
                                 "Bagikan Raport Semester ${summary.semester}"
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Gold500, contentColor = InkDark),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("raport_share_wa")
                     ) {
-                        Icon(Icons.Outlined.Share, contentDescription = "Bagikan raport ke WhatsApp", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Share, contentDescription = "Bagikan ringkasan teks raport", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Bagikan WA", fontWeight = FontWeight.Bold)
+                        Text("Teks WA")
                     }
                     OutlinedButton(
                         onClick = {
@@ -339,12 +419,12 @@ fun LazyListScope.raportSemesterTabItems(
                             onCopiedMessage("Raport semester berhasil disalin.")
                         },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("raport_copy_btn")
                     ) {
                         Icon(Icons.Outlined.ContentCopy, contentDescription = "Salin teks raport", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Salin Raport")
+                        Text("Salin Teks")
                     }
                 }
             }

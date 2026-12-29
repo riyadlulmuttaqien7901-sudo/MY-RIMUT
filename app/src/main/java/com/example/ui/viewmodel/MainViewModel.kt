@@ -112,6 +112,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val notifBaselineCollections: MutableSet<String> = mutableSetOf()
     private var seenNotifKeys: MutableSet<String> = mutableSetOf()
     private val kirimanOwnerUidByKey: MutableMap<String, String> = mutableMapOf()
+    private val perizinanOwnerUidByKey: MutableMap<String, String> = mutableMapOf()
     private var lastWaliLinkSignature: String = ""
     private var currentAttachedUser: FirebaseUser? = null
 
@@ -168,7 +169,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val devProjects: StateFlow<List<DevelopmentProject>> = repo.devProjects.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val devDonations: StateFlow<List<DevelopmentDonation>> = repo.devDonations.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val devExpenses: StateFlow<List<DevelopmentExpense>> = repo.devExpenses.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val quotes: StateFlow<List<DailyQuote>> = repo.quotes.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val articles: StateFlow<List<IslamicArticle>> = repo.articles.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val mediaList: StateFlow<List<IslamicMedia>> = repo.media.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val kegiatanList: StateFlow<List<Kegiatan>> = repo.kegiatan.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -260,7 +260,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         CloudCollections.BILLS,
                         CloudCollections.PENGUMUMAN,
                         CloudCollections.KEGIATAN,
-                        CloudCollections.QUOTES,
+                        CloudCollections.PERIZINAN,
+                        CloudCollections.PEMBINAAN,
                         CloudCollections.KITAB,
                         CloudCollections.MATERI,
                         CloudCollections.PENILAIAN,
@@ -527,32 +528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
 
-            // 3. Quotes Harian (all approved users)
-            launch {
-                cloudRepo.observeOperationalCollection(uid, CloudCollections.QUOTES)
-                    .catch { error ->
-                        val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                        if (fsErr == null && error is CancellationException) throw error
-                    }
-                    .collect { records ->
-                        hydrator.syncQuotes(records)
-                        handleOperationalNotifications(
-                            uid = uid,
-                            collectionKey = CloudCollections.QUOTES,
-                            categoryLabel = "Quotes",
-                            routeName = AppRoute.QUOTES.name,
-                            channelId = NotificationHelper.CHANNEL_ANNOUNCEMENT,
-                            records = records,
-                            keyFn = { "qt_${it.docKey}" },
-                            titleFn = { "Quote Islami Baru: ${it.title}" },
-                            bodyFn = {
-                                CloudPayloadMapper.toQuote(it)?.kutipan?.take(120) ?: "Hikmah harian terbaru dari MY RIMUT."
-                            }
-                        )
-                    }
-            }
-
-            // 3b. Artikel Mini Islami (all approved users)
+            // 3. Artikel Mini Islami (all approved users)
             launch {
                 cloudRepo.observeOperationalCollection(uid, CloudCollections.ARTICLES)
                     .catch { error ->
@@ -748,6 +724,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
             }
+            // 11. Perizinan Santri (Staff/Pimpinan/Ustaz read all; Wali reads own & linked via recipientUids)
+            launch {
+                cloudRepo.observeOperationalCollection(
+                    uid = uid,
+                    collectionName = CloudCollections.PERIZINAN,
+                    recipientUidFilter = eduRecipientFilter
+                )
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                    }
+                    .collect { records ->
+                        records.forEach { rec ->
+                            if (rec.ownerUid.isNotBlank()) perizinanOwnerUidByKey[rec.docKey] = rec.ownerUid
+                        }
+                        hydrator.syncPerizinan(records, santriList.value)
+                        handleOperationalNotifications(
+                            uid = uid,
+                            collectionKey = CloudCollections.PERIZINAN,
+                            categoryLabel = "Perizinan",
+                            routeName = AppRoute.PERIZINAN.name,
+                            channelId = NotificationHelper.CHANNEL_ANNOUNCEMENT,
+                            records = records,
+                            keyFn = { "iz_${it.docKey}_${it.status}" },
+                            titleFn = { "Perizinan: ${it.title} (${it.status})" },
+                            bodyFn = { "Tanggal ${it.dateIso} • Status ${it.status}" }
+                        )
+                    }
+            }
+
+            // 12. Pembinaan Santri (Staff/Pimpinan/Ustaz read all; Wali reads linked via recipientUids)
+            launch {
+                cloudRepo.observeOperationalCollection(
+                    uid = uid,
+                    collectionName = CloudCollections.PEMBINAAN,
+                    recipientUidFilter = eduRecipientFilter
+                )
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                    }
+                    .collect { records ->
+                        hydrator.syncPembinaan(records, santriList.value)
+                        handleOperationalNotifications(
+                            uid = uid,
+                            collectionKey = CloudCollections.PEMBINAAN,
+                            categoryLabel = "Pembinaan",
+                            routeName = AppRoute.PEMBINAAN.name,
+                            channelId = NotificationHelper.CHANNEL_ANNOUNCEMENT,
+                            records = records,
+                            keyFn = { "pmb_${it.docKey}_${it.status}" },
+                            titleFn = { "Catatan Pembinaan: ${it.title}" },
+                            bodyFn = { "Tingkat ${it.category} • Status ${it.status} • ${it.dateIso}" }
+                        )
+                    }
+            }
         }
     }
 
@@ -813,6 +845,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val localBills = bills.value
         val localPenilaian = penilaianList.value
         val localHafalan = hafalanList.value
+        val localPerizinan = perizinanList.value
+        val localPembinaan = pembinaanList.value
+        val allSantri = santriList.value
 
         lookups.forEach { lookup ->
             val matchedUids = users.filter { u ->
@@ -842,6 +877,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cloudRepo.upsertOperationalRecord(
                             CloudCollections.HAFALAN,
                             CloudPayloadMapper.toRecord(h, cp.uid, matchedUids, cp.fullName)
+                        )
+                    }
+                    localPerizinan.filter { it.nis.equals(lookup.nis, ignoreCase = true) }.forEach { iz ->
+                        val docKey = CloudPayloadMapper.perizinanKey(iz)
+                        val preservedOwner = perizinanOwnerUidByKey[docKey] ?: matchedUids.firstOrNull() ?: cp.uid
+                        cloudRepo.upsertOperationalRecord(
+                            CloudCollections.PERIZINAN,
+                            CloudPayloadMapper.toRecord(iz, preservedOwner, matchedUids, cp.fullName)
+                        )
+                    }
+                    val matchingSantriIds = allSantri.filter { it.nis.equals(lookup.nis, ignoreCase = true) }.map { it.id }.toSet()
+                    localPembinaan.filter {
+                        it.santriId in matchingSantriIds || it.santriNama.equals(lookup.namaLengkap, ignoreCase = true)
+                    }.forEach { pmb ->
+                        cloudRepo.upsertOperationalRecord(
+                            CloudCollections.PEMBINAAN,
+                            CloudPayloadMapper.toRecord(pmb, lookup.nis, cp.uid, matchedUids, cp.fullName)
                         )
                     }
                 }
@@ -1032,6 +1084,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         currentAttachedUser = null
         lastWaliLinkSignature = ""
         kirimanOwnerUidByKey.clear()
+        perizinanOwnerUidByKey.clear()
         _cloudProfile.value = null
         _cloudUsers.value = emptyList()
         _cloudAlumni.value = emptyList()
@@ -1215,15 +1268,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addPerizinan(santri: Santri, tglKeluar: String, jamKeluar: String, tglKembali: String, jamKembali: String, alasan: String, pj: String) = runAction { actor ->
-        repo.addPerizinan(
-            actor,
-            Perizinan(
-                santriId = santri.id, santriNama = santri.namaLengkap, nis = santri.nis,
-                tanggalPengajuan = Formatters.todayIso(), tanggalKeluar = tglKeluar, jamKeluar = jamKeluar,
-                tanggalKembali = tglKembali, jamKembali = jamKembali, alasan = alasan, penanggungJawab = pj
-            )
-        ).onSuccess {
-            val docKey = sanitizeFirestoreId("iz_${Formatters.todayIso()}_${santri.nis}_${System.currentTimeMillis() % 10000}")
+        val entity = Perizinan(
+            santriId = santri.id, santriNama = santri.namaLengkap, nis = santri.nis,
+            tanggalPengajuan = Formatters.todayIso(), tanggalKeluar = tglKeluar, jamKeluar = jamKeluar,
+            tanggalKembali = tglKembali, jamKembali = jamKembali, alasan = alasan, penanggungJawab = pj,
+            status = "Menunggu"
+        )
+        repo.addPerizinan(actor, entity).onSuccess {
+            val cp = _cloudProfile.value
+            val docKey = CloudPayloadMapper.perizinanKey(entity)
+            if (cp != null) {
+                viewModelScope.launch {
+                    val linkedUids = resolveWaliUidsForSantri(santri.nis, santri.noHpWali)
+                    val isWali = UserRole.fromCode(cp.roleCode) == UserRole.WALI_SANTRI
+                    val ownerUid = if (isWali) cp.uid else (linkedUids.firstOrNull() ?: cp.uid)
+                    val recipients = (linkedUids + ownerUid).filter { it.isNotBlank() }.distinct()
+                    perizinanOwnerUidByKey[docKey] = ownerUid
+                    cloudRepo.upsertOperationalRecord(
+                        CloudCollections.PERIZINAN,
+                        CloudPayloadMapper.toRecord(entity, ownerUid, recipients, actor.fullName)
+                    )
+                }
+            }
             pushOperationalAndDispatch(
                 collection = CloudCollections.PERIZINAN,
                 docKey = docKey,
@@ -1241,20 +1307,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "Kembali" to "$tglKembali $jamKembali",
                     "Alasan" to alasan,
                     "Status" to "Menunggu"
-                )
+                ),
+                skipCloudUpsert = true
             )
-        }.map { "Pengajuan izin tersimpan." }
+        }.map { "Pengajuan izin tersimpan & disinkronkan." }
     }
 
     fun updatePerizinanStatus(item: Perizinan, newStatus: String) = runAction { actor ->
         repo.updatePerizinanStatus(actor, item, newStatus).onSuccess {
+            val updated = item.copy(status = newStatus, petugasPemberi = actor.fullName)
             when (newStatus) {
-                "Disetujui" -> PerizinanReminderReceiver.scheduleForPerizinan(app, item.copy(status = newStatus))
+                "Disetujui" -> PerizinanReminderReceiver.scheduleForPerizinan(app, updated)
                 "Sudah Kembali", "Ditolak" -> PerizinanReminderReceiver.cancelForPerizinan(app, item.id)
+            }
+            val cp = _cloudProfile.value
+            val docKey = CloudPayloadMapper.perizinanKey(updated)
+            if (cp != null) {
+                viewModelScope.launch {
+                    val santri = santriList.value.firstOrNull { it.nis.equals(item.nis, ignoreCase = true) || it.id == item.santriId }
+                    val linkedUids = resolveWaliUidsForSantri(item.nis, santri?.noHpWali.orEmpty())
+                    val preservedOwner = perizinanOwnerUidByKey[docKey] ?: linkedUids.firstOrNull() ?: cp.uid
+                    val recipients = (linkedUids + preservedOwner).filter { it.isNotBlank() }.distinct()
+                    cloudRepo.upsertOperationalRecord(
+                        CloudCollections.PERIZINAN,
+                        CloudPayloadMapper.toRecord(updated, preservedOwner, recipients, actor.fullName)
+                    )
+                }
             }
             pushOperationalAndDispatch(
                 collection = CloudCollections.PERIZINAN,
-                docKey = sanitizeFirestoreId("iz_${item.tanggalPengajuan}_${item.nis}_${item.id}"),
+                docKey = docKey,
                 santriNis = item.nis,
                 title = "Izin ${item.santriNama}",
                 status = newStatus,
@@ -1268,24 +1350,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "Status Baru" to newStatus,
                     "Alasan" to item.alasan,
                     "Diputuskan Oleh" to actor.fullName
-                )
+                ),
+                skipCloudUpsert = true
             )
         }.map { "Status izin diperbarui: $newStatus." }
     }
 
     fun addPembinaan(santri: Santri, jenis: String, tingkat: String, kronologi: String, tindakan: String) = runAction { actor ->
-        repo.addPembinaan(
-            actor,
-            Pembinaan(
-                santriId = santri.id, santriNama = santri.namaLengkap,
-                jenisPelanggaran = jenis, tingkat = tingkat, tanggal = Formatters.todayIso(),
-                kronologi = kronologi, tindakan = tindakan, petugas = actor.fullName
-            )
-        ).map { "Catatan pembinaan disimpan." }
+        val entity = Pembinaan(
+            santriId = santri.id, santriNama = santri.namaLengkap,
+            jenisPelanggaran = jenis, tingkat = tingkat, tanggal = Formatters.todayIso(),
+            kronologi = kronologi, tindakan = tindakan, petugas = actor.fullName
+        )
+        repo.addPembinaan(actor, entity).onSuccess {
+            val cp = _cloudProfile.value
+            if (cp != null) {
+                viewModelScope.launch {
+                    val recipients = resolveWaliUidsForSantri(santri.nis, santri.noHpWali)
+                    cloudRepo.upsertOperationalRecord(
+                        CloudCollections.PEMBINAAN,
+                        CloudPayloadMapper.toRecord(entity, santri.nis, cp.uid, recipients, actor.fullName)
+                    )
+                }
+            }
+        }.map { "Catatan pembinaan disimpan & dikirim ke Wali Santri." }
     }
 
     fun completePembinaan(item: Pembinaan, tindakLanjut: String) = runAction { actor ->
-        repo.completePembinaan(actor, item, tindakLanjut).map { "Pembinaan ditandai selesai." }
+        repo.completePembinaan(actor, item, tindakLanjut).onSuccess {
+            val cp = _cloudProfile.value
+            if (cp != null) {
+                viewModelScope.launch {
+                    val santri = santriList.value.firstOrNull {
+                        it.id == item.santriId || it.namaLengkap.equals(item.santriNama, ignoreCase = true)
+                    }
+                    val nis = santri?.nis.orEmpty()
+                    val recipients = resolveWaliUidsForSantri(nis, santri?.noHpWali.orEmpty())
+                    val updated = item.copy(tindakLanjut = tindakLanjut, statusPenyelesaian = "Selesai")
+                    cloudRepo.upsertOperationalRecord(
+                        CloudCollections.PEMBINAAN,
+                        CloudPayloadMapper.toRecord(updated, nis, cp.uid, recipients, actor.fullName)
+                    )
+                }
+            }
+        }.map { "Pembinaan ditandai selesai & disinkronkan." }
     }
 
     // Kajian Kitab Kuning
@@ -1441,6 +1549,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.voidTransaction(actor, tx, reason).map { "Transaksi ${tx.nomorTransaksi} dibatalkan (audit tercatat)." }
     }
 
+    private fun resolveUniqueBillTitle(baseTitle: String, periode: String, targetNisList: Set<String>): String {
+        val cleanBase = baseTitle.trim().ifBlank { "Tagihan $periode" }
+        val existing = bills.value
+        val hasCollision: (String) -> Boolean = { candidate ->
+            existing.any {
+                it.nis in targetNisList &&
+                    it.bulanPeriode.equals(periode, ignoreCase = true) &&
+                    it.judulTagihan.equals(candidate, ignoreCase = true)
+            }
+        }
+        if (!hasCollision(cleanBase)) return cleanBase
+        var index = 2
+        while (index < 100) {
+            val candidate = "$cleanBase #$index"
+            if (!hasCollision(candidate)) return candidate
+            index++
+        }
+        return "$cleanBase #${System.currentTimeMillis() % 1000}"
+    }
+
     fun generateBulkBills(
         judul: String,
         jenis: String,
@@ -1451,8 +1579,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         komponenUangJajan: Long = 0
     ) = runAction { actor ->
         val actives = santriList.value.filter { it.status == "Aktif" }
+        val uniqueJudul = resolveUniqueBillTitle(judul, periode, actives.map { it.nis }.toSet())
         val today = Formatters.todayIso()
-        repo.generateBulkBills(actor, judul, jenis, periode, nominal, komponenBulanan, komponenUangMakan, komponenUangJajan)
+        repo.generateBulkBills(actor, uniqueJudul, jenis, periode, nominal, komponenBulanan, komponenUangMakan, komponenUangJajan)
             .onSuccess {
                 val cp = _cloudProfile.value
                 if (cp != null) {
@@ -1460,7 +1589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         actives.forEach { s ->
                             val bill = StudentBill(
                                 santriId = s.id, santriNama = s.namaLengkap, nis = s.nis,
-                                judulTagihan = judul, jenis = jenis, bulanPeriode = periode,
+                                judulTagihan = uniqueJudul, jenis = jenis, bulanPeriode = periode,
                                 nominal = nominal,
                                 komponenBulanan = komponenBulanan,
                                 komponenUangMakan = komponenUangMakan,
@@ -1478,7 +1607,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             .map { count ->
-                "Berhasil membuat $count tagihan & mengirimkan ke akun Wali Santri."
+                "Berhasil membuat $count tagihan terpisah ($uniqueJudul) & mengirimkan ke Wali Santri."
             }
     }
 
@@ -1488,12 +1617,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         periode: String,
         komponenBulanan: Long,
         komponenUangMakan: Long,
-        komponenUangJajan: Long
+        komponenUangJajan: Long,
+        jenis: String = "Bulanan"
     ) = runAction { actor ->
         val total = komponenBulanan + komponenUangMakan + komponenUangJajan
+        val uniqueJudul = resolveUniqueBillTitle(judul, periode, setOf(santri.nis))
         val entity = StudentBill(
             santriId = santri.id, santriNama = santri.namaLengkap, nis = santri.nis,
-            judulTagihan = judul, jenis = "Bulanan", bulanPeriode = periode,
+            judulTagihan = uniqueJudul, jenis = jenis, bulanPeriode = periode,
             nominal = total,
             komponenBulanan = komponenBulanan,
             komponenUangMakan = komponenUangMakan,
@@ -1501,7 +1632,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             terbayar = 0, status = "Belum Lunas", jatuhTempo = Formatters.todayIso(),
             statusVerifikasi = "BELUM_BAYAR"
         )
-        repo.createSingleBill(actor, santri, judul, periode, komponenBulanan, komponenUangMakan, komponenUangJajan)
+        repo.createSingleBill(actor, santri, uniqueJudul, periode, komponenBulanan, komponenUangMakan, komponenUangJajan)
             .onSuccess {
                 val cp = _cloudProfile.value
                 if (cp != null) {
@@ -1514,7 +1645,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            .map { "Tagihan bulanan ${santri.namaLengkap} dibuat & dikirim ke Wali Santri." }
+            .map { "Tagihan \"$uniqueJudul\" untuk ${santri.namaLengkap} dibuat & dikirim ke Wali Santri." }
     }
 
     fun submitBillProof(bill: StudentBill, buktiUri: String, catatan: String) = runAction { actor ->
@@ -1861,76 +1992,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Dakwah
-    fun addQuote(
-        judul: String,
-        kutipan: String,
-        sumber: String,
-        ref: String,
-        penjelasan: String,
-        imageUri: String = "",
-        templateId: String = "EMERALD"
-    ) = runAction { actor ->
-        val entity = DailyQuote(
-            judul = judul,
-            kutipan = kutipan,
-            sumber = sumber,
-            referensi = ref,
-            penjelasan = penjelasan,
-            tanggal = Formatters.todayIso(),
-            imageUri = imageUri,
-            templateId = templateId
-        )
-        repo.addQuote(actor, entity).onSuccess {
-            val cp = _cloudProfile.value
-            if (cp != null) {
-                viewModelScope.launch {
-                    cloudRepo.upsertOperationalRecord(
-                        CloudCollections.QUOTES,
-                        CloudPayloadMapper.toRecord(entity, cp.uid, actor.fullName)
-                    )
-                }
-            }
-        }.map { "Quote Islami diterbitkan & dikirim ke seluruh akun." }
-    }
-
-    fun updateQuote(
-        existing: DailyQuote,
-        judul: String,
-        kutipan: String,
-        sumber: String,
-        ref: String,
-        penjelasan: String,
-        imageUri: String = "",
-        templateId: String = "EMERALD"
-    ) = runAction { actor ->
-        val updated = existing.copy(
-            judul = judul,
-            kutipan = kutipan,
-            sumber = sumber,
-            referensi = ref,
-            penjelasan = penjelasan,
-            imageUri = imageUri,
-            templateId = templateId
-        )
-        repo.updateQuote(actor, updated).onSuccess {
-            val cp = _cloudProfile.value
-            if (cp != null) {
-                viewModelScope.launch {
-                    val oldKey = CloudPayloadMapper.quoteKey(existing)
-                    val newKey = CloudPayloadMapper.quoteKey(updated)
-                    if (oldKey != newKey) {
-                        cloudRepo.deleteOperationalRecord(CloudCollections.QUOTES, oldKey)
-                    }
-                    cloudRepo.upsertOperationalRecord(
-                        CloudCollections.QUOTES,
-                        CloudPayloadMapper.toRecord(updated, cp.uid, actor.fullName)
-                    )
-                }
-            }
-        }.map { "Quote Islami berhasil diperbarui & disinkronkan." }
-    }
-    fun toggleQuoteFav(q: DailyQuote) = viewModelScope.launch { repo.toggleQuoteFav(q) }
-
     fun addArticle(judul: String, kategori: String, isi: String, referensi: String, isWeekly: Boolean) = runAction { actor ->
         val est = (isi.split(Regex("\\s+")).size / 180).coerceAtLeast(2)
         val entity = IslamicArticle(
@@ -2745,11 +2806,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deletePerizinan(item: Perizinan) = runAction { actor ->
         repo.deletePerizinan(actor, item).onSuccess {
             PerizinanReminderReceiver.cancelForPerizinan(app, item.id)
+            viewModelScope.launch {
+                cloudRepo.deleteOperationalRecord(CloudCollections.PERIZINAN, CloudPayloadMapper.perizinanKey(item))
+            }
         }.map { "Data perizinan ${item.santriNama} dihapus." }
     }
 
     fun deletePembinaan(item: Pembinaan) = runAction { actor ->
-        repo.deletePembinaan(actor, item).map { "Catatan pembinaan ${item.santriNama} dihapus." }
+        repo.deletePembinaan(actor, item).onSuccess {
+            viewModelScope.launch {
+                val nis = santriList.value.firstOrNull {
+                    it.id == item.santriId || it.namaLengkap.equals(item.santriNama, ignoreCase = true)
+                }?.nis.orEmpty()
+                cloudRepo.deleteOperationalRecord(CloudCollections.PEMBINAAN, CloudPayloadMapper.pembinaanKey(item, nis))
+            }
+        }.map { "Catatan pembinaan ${item.santriNama} dihapus." }
     }
 
     fun deleteKitab(item: Kitab) = runAction { actor ->
@@ -2792,14 +2863,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cloudRepo.deleteJamaahProfile(matchingCloud?.id?.ifBlank { item.kodeJamaah } ?: item.kodeJamaah)
             }
         }.map { "Data jama'ah ${item.namaLengkap} dihapus." }
-    }
-
-    fun deleteQuote(item: DailyQuote) = runAction { actor ->
-        repo.deleteQuote(actor, item).onSuccess {
-            viewModelScope.launch {
-                cloudRepo.deleteOperationalRecord(CloudCollections.QUOTES, CloudPayloadMapper.quoteKey(item))
-            }
-        }.map { "Quote \"${item.judul}\" dihapus." }
     }
 
     fun deleteArticle(item: IslamicArticle) = runAction { actor ->

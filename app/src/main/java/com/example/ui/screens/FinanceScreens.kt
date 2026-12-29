@@ -292,6 +292,76 @@ fun KeuanganScreen(vm: MainViewModel) {
                             }
                         }
                     }
+                    if (visibleBills.isNotEmpty()) {
+                        item(key = "bills_combined_summary") {
+                            val totalTagihanAll = visibleBills.sumOf { it.nominal.coerceAtLeast(0L) }
+                            val totalTerbayarAll = visibleBills.sumOf { it.terbayar.coerceAtLeast(0L) }
+                            val totalSisaAll = visibleBills.sumOf { (it.nominal - it.terbayar).coerceAtLeast(0L) }
+                            val unpaidCount = visibleBills.count { it.status != "Lunas" && (it.nominal - it.terbayar) > 0L }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Emerald900,
+                                modifier = Modifier.fillMaxWidth().testTag("card_total_tagihan_summary")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                "TOTAL SEMUA TAGIHAN",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Gold200,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                Formatters.formatRupiah(totalSisaAll),
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = PureWhite,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                if (unpaidCount > 0) "Total sisa belum lunas ($unpaidCount tagihan terpisah)"
+                                                else "Alhamdulillah, semua tagihan telah lunas",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Emerald100
+                                            )
+                                        }
+                                        Surface(shape = RoundedCornerShape(10.dp), color = PureWhite.copy(alpha = 0.14f)) {
+                                            Text(
+                                                "${visibleBills.size} Tagihan",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = PureWhite,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(color = PureWhite.copy(alpha = 0.18f))
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Column {
+                                            Text("Total Tagihan", style = MaterialTheme.typography.labelSmall, color = Emerald100)
+                                            Text(Formatters.formatRupiah(totalTagihanAll), style = MaterialTheme.typography.labelMedium, color = PureWhite, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text("Sudah Terbayar", style = MaterialTheme.typography.labelSmall, color = Emerald100)
+                                            Text(Formatters.formatRupiah(totalTerbayarAll), style = MaterialTheme.typography.labelMedium, color = Gold200, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    Text(
+                                        "Setiap tagihan tetap ditampilkan terpisah di bawah agar mudah dibayar satu per satu.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Emerald100.copy(alpha = 0.9f)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (visibleBills.isEmpty()) {
                         item { EmptyStateCard("Belum Ada Tagihan", "Tagihan bulanan santri akan muncul di sini.") }
                     } else {
@@ -516,31 +586,59 @@ fun KeuanganScreen(vm: MainViewModel) {
 
     if (showBulkBill) {
         val defaultPeriod = Formatters.currentMonthPeriod()
+        val billPresets = listOf("Syahriah", "Uang Makan", "Seragam", "Buku / Kitab", "Kegiatan")
         var periode by remember { mutableStateOf(defaultPeriod) }
+        var judulTagihan by remember { mutableStateOf("Syahriah $defaultPeriod") }
+        var selectedPreset by remember { mutableStateOf("Syahriah") }
         var bulananStr by remember { mutableStateOf("250000") }
-        var makanStr by remember { mutableStateOf("400000") }
-        var jajanStr by remember { mutableStateOf("200000") }
+        var makanStr by remember { mutableStateOf("0") }
+        var jajanStr by remember { mutableStateOf("0") }
         val bulanan = bulananStr.toLongOrNull() ?: 0L
         val makan = makanStr.toLongOrNull() ?: 0L
         val jajan = jajanStr.toLongOrNull() ?: 0L
         val total = bulanan + makan + jajan
         AlertDialog(
             onDismissRequest = { showBulkBill = false },
-            title = { Text("Buat Tagihan Bulanan Massal") },
+            title = { Text("Buat Tagihan Terpisah Massal") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Kategori Cepat:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(billPresets, key = { "bp_$it" }) { preset ->
+                            FilterChip(
+                                selected = selectedPreset == preset,
+                                onClick = {
+                                    selectedPreset = preset
+                                    judulTagihan = "$preset $periode"
+                                },
+                                label = { Text(preset) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        judulTagihan,
+                        { judulTagihan = it },
+                        label = { Text("Judul / Nama Tagihan") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("bulk_bill_title_input")
+                    )
                     OutlinedTextField(periode, { periode = it }, label = { Text("Periode Bulan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(bulananStr, { bulananStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Bulanan / Syahriah (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(makanStr, { makanStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Makan (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(jajanStr, { jajanStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Jajan (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(bulananStr, { bulananStr = it.filter { c -> c.isDigit() } }, label = { Text("Nominal Utama / Syahriah (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(makanStr, { makanStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Makan (Opsional, Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(jajanStr, { jajanStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Jajan / Tambahan (Opsional, Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                     Surface(shape = RoundedCornerShape(10.dp), color = Emerald50, modifier = Modifier.fillMaxWidth()) {
                         Text("Total per Santri: ${Formatters.formatRupiah(total)}", style = MaterialTheme.typography.titleSmall, color = Emerald900, fontWeight = FontWeight.Bold, modifier = Modifier.padding(10.dp))
                     }
+                    Text(
+                        "Catatan: Jika membuat 2+ tagihan pada bulan yang sama, masing-masing akan tampil terpisah bagi Wali Santri.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             },
             confirmButton = {
-                Button(enabled = total > 0L && periode.isNotBlank(), onClick = {
-                    vm.generateBulkBills("Tagihan Bulanan $periode", "Bulanan", periode, total, bulanan, makan, jajan)
+                Button(enabled = total > 0L && periode.isNotBlank() && judulTagihan.isNotBlank(), onClick = {
+                    vm.generateBulkBills(judulTagihan.trim(), selectedPreset, periode.trim(), total, bulanan, makan, jajan)
                     showBulkBill = false
                 }) { Text("Terbitkan Massal") }
             },
@@ -551,18 +649,22 @@ fun KeuanganScreen(vm: MainViewModel) {
     if (showSingleBill) {
         val activeSantri = santriList.filter { it.status == "Aktif" }
         if (activeSantri.isNotEmpty()) {
+            val defaultPeriod = Formatters.currentMonthPeriod()
+            val billPresets = listOf("Syahriah", "Uang Makan", "Seragam", "Buku / Kitab", "Kegiatan")
             var sIdx by remember { mutableStateOf(0) }
-            var periode by remember { mutableStateOf(Formatters.currentMonthPeriod()) }
+            var periode by remember { mutableStateOf(defaultPeriod) }
+            var selectedPreset by remember { mutableStateOf("Syahriah") }
+            var judulTagihan by remember { mutableStateOf("Syahriah $defaultPeriod") }
             var bulananStr by remember { mutableStateOf("250000") }
-            var makanStr by remember { mutableStateOf("400000") }
-            var jajanStr by remember { mutableStateOf("200000") }
+            var makanStr by remember { mutableStateOf("0") }
+            var jajanStr by remember { mutableStateOf("0") }
             val bulanan = bulananStr.toLongOrNull() ?: 0L
             val makan = makanStr.toLongOrNull() ?: 0L
             val jajan = jajanStr.toLongOrNull() ?: 0L
             val total = bulanan + makan + jajan
             AlertDialog(
                 onDismissRequest = { showSingleBill = false },
-                title = { Text("Buat Tagihan Bulanan Santri") },
+                title = { Text("Buat Tagihan Terpisah Santri") },
                 text = {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Pilih Santri:", style = MaterialTheme.typography.labelMedium)
@@ -571,18 +673,43 @@ fun KeuanganScreen(vm: MainViewModel) {
                                 FilterChip(sIdx == i, { sIdx = i }, label = { Text(activeSantri[i].namaLengkap.split(" ").first()) })
                             }
                         }
-                        OutlinedTextField(periode, { periode = it }, label = { Text("Periode Bulan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(bulananStr, { bulananStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Bulanan / Syahriah (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(makanStr, { makanStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Makan (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(jajanStr, { jajanStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Jajan (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Surface(shape = RoundedCornerShape(10.dp), color = Emerald50, modifier = Modifier.fillMaxWidth()) {
-                            Text("Jumlah Total: ${Formatters.formatRupiah(total)}", style = MaterialTheme.typography.titleSmall, color = Emerald900, fontWeight = FontWeight.Bold, modifier = Modifier.padding(10.dp))
+                        Text("Kategori Cepat:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(billPresets, key = { "sp_$it" }) { preset ->
+                                FilterChip(
+                                    selected = selectedPreset == preset,
+                                    onClick = {
+                                        selectedPreset = preset
+                                        judulTagihan = "$preset $periode"
+                                    },
+                                    label = { Text(preset) }
+                                )
+                            }
                         }
+                        OutlinedTextField(
+                            judulTagihan,
+                            { judulTagihan = it },
+                            label = { Text("Judul / Nama Tagihan") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("single_bill_title_input")
+                        )
+                        OutlinedTextField(periode, { periode = it }, label = { Text("Periode Bulan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(bulananStr, { bulananStr = it.filter { c -> c.isDigit() } }, label = { Text("Nominal Utama / Syahriah (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(makanStr, { makanStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Makan (Opsional, Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(jajanStr, { jajanStr = it.filter { c -> c.isDigit() } }, label = { Text("Uang Jajan / Tambahan (Opsional, Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Surface(shape = RoundedCornerShape(10.dp), color = Emerald50, modifier = Modifier.fillMaxWidth()) {
+                            Text("Jumlah Tagihan Ini: ${Formatters.formatRupiah(total)}", style = MaterialTheme.typography.titleSmall, color = Emerald900, fontWeight = FontWeight.Bold, modifier = Modifier.padding(10.dp))
+                        }
+                        Text(
+                            "Catatan: Tagihan baru tidak digabung dengan tagihan lama; nominal total terakumulasi otomatis di kartu ringkasan.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 },
                 confirmButton = {
-                    Button(enabled = total > 0L && periode.isNotBlank(), onClick = {
-                        vm.createSingleBill(activeSantri[sIdx], "Tagihan Bulanan $periode", periode, bulanan, makan, jajan)
+                    Button(enabled = total > 0L && periode.isNotBlank() && judulTagihan.isNotBlank(), onClick = {
+                        vm.createSingleBill(activeSantri[sIdx], judulTagihan.trim(), periode.trim(), bulanan, makan, jajan, jenis = selectedPreset)
                         showSingleBill = false
                     }) { Text("Simpan Tagihan") }
                 },

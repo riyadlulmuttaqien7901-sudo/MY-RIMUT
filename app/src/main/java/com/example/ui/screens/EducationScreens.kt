@@ -294,6 +294,8 @@ private fun SantriFormDialog(
     var nis by remember { mutableStateOf(initial?.nis ?: "RM-2026-${(100..999).random()}") }
     var nama by remember { mutableStateOf(initial?.namaLengkap ?: "") }
     var jk by remember { mutableStateOf(initial?.jenisKelamin ?: "L") }
+    var tempatLahir by remember { mutableStateOf(initial?.tempatLahir?.takeIf { it.isNotBlank() } ?: "") }
+    var tanggalLahir by remember { mutableStateOf(initial?.tanggalLahir?.takeIf { it.isNotBlank() } ?: "2012-01-01") }
     var kelas by remember { mutableStateOf(initial?.kelas ?: "Ula A") }
     var selectedUstazId by remember { mutableStateOf(initial?.ustazPengampuId ?: (ustazList.firstOrNull()?.id ?: 0)) }
     val selectedUstaz = ustazList.firstOrNull { it.id == selectedUstazId }
@@ -317,6 +319,22 @@ private fun SantriFormDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = jk == "L", onClick = { jk = "L" }, label = { Text("Putra (L)") })
                     FilterChip(selected = jk == "P", onClick = { jk = "P" }, label = { Text("Putri (P)") })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = tempatLahir,
+                        onValueChange = { tempatLahir = it },
+                        label = { Text("Tempat Lahir") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("santri_tempat_lahir_input")
+                    )
+                    IsoDatePickerField(
+                        label = "Tanggal Lahir",
+                        dateIso = tanggalLahir,
+                        onDateSelected = { tanggalLahir = it },
+                        modifier = Modifier.weight(1f),
+                        testTag = "santri_tanggal_lahir_input"
+                    )
                 }
                 OutlinedTextField(kelas, { kelas = it }, label = { Text("Kelas (Ula / Wustha / Ulya)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
@@ -354,9 +372,11 @@ private fun SantriFormDialog(
             Button(
                 enabled = nis.isNotBlank() && nama.isNotBlank(),
                 onClick = {
+                    val cleanTempat = tempatLahir.trim()
+                    val cleanTanggal = tanggalLahir.trim().ifBlank { "2012-01-01" }
                     val saved = (initial ?: Santri(
                         nis = nis.trim(), namaLengkap = nama.trim(), jenisKelamin = jk,
-                        tempatLahir = "Sumedang", tanggalLahir = "2012-01-01",
+                        tempatLahir = cleanTempat, tanggalLahir = cleanTanggal,
                         alamat = alamat, noHp = hpWali, namaAyah = ayah, namaIbu = "-",
                         noHpWali = hpWali, alamatWali = alamat, kelas = kelas,
                         kelompokKajian = kelompok, tanggalMasuk = Formatters.todayIso(),
@@ -365,6 +385,8 @@ private fun SantriFormDialog(
                         nis = nis.trim(),
                         namaLengkap = nama.trim(),
                         jenisKelamin = jk,
+                        tempatLahir = cleanTempat,
+                        tanggalLahir = cleanTanggal,
                         kelas = kelas.trim(),
                         kelompokKajian = kelompok.trim(),
                         ustazPengampuId = selectedUstaz?.id ?: 0,
@@ -414,6 +436,14 @@ private fun SantriDetailCardDialog(
                     InfoLine("Kelompok Kajian", santri.kelompokKajian)
                     InfoLine("Ustaz Pengampu", santri.ustazPengampuNama.ifBlank { "Belum dikelompokkan" })
                     InfoLine("Jenis Kelamin", if (santri.jenisKelamin == "L") "Putra" else "Putri")
+                    val ttlText = buildString {
+                        if (santri.tempatLahir.isNotBlank()) append(santri.tempatLahir)
+                        if (santri.tanggalLahir.isNotBlank()) {
+                            if (isNotEmpty()) append(", ")
+                            append(Formatters.formatDateId(santri.tanggalLahir))
+                        }
+                    }.ifBlank { "Belum diisi" }
+                    InfoLine("Tempat, Tgl Lahir", ttlText)
                     InfoLine("Wali / Orang Tua", "${santri.namaAyah} (${santri.noHpWali})")
                     if (showWaliSync) {
                         val waliSummary = if (linkedWalis.isNotEmpty()) {

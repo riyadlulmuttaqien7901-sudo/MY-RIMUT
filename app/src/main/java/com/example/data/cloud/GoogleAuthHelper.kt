@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -136,11 +137,26 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+            onAuthError("Login Google dibatalkan. Silakan pilih akun Google kembali. Jika muncul pesan tidak dapat memverifikasi aplikasi, pastikan SHA-1 APK terdaftar di Firebase Console.")
+        } catch (e: NoCredentialException) {
+            Log.e("Auth", "No Google credentials available: ${e.message}", e)
+            onAuthError("Tidak ada akun Google yang tersedia di perangkat ini. Pastikan Anda sudah menambahkan akun Google dan koneksi internet aktif.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Gagal masuk dengan akun Google.")
+            val msg = e.localizedMessage.orEmpty()
+            val friendly = when {
+                msg.contains("10:", ignoreCase = false) || msg.contains("DEVELOPER_ERROR", ignoreCase = true) || msg.contains("28444", ignoreCase = true) ->
+                    "Konfigurasi login Google belum cocok dengan sidik jari APK (SHA-1). Hubungi pengelola untuk mendaftarkan SHA-1 di Firebase Console."
+                msg.contains("network", ignoreCase = true) || msg.contains("timeout", ignoreCase = true) || msg.contains("unavailable", ignoreCase = true) ->
+                    "Koneksi internet bermasalah atau layanan Google tidak terjangkau. Periksa jaringan lalu coba lagi."
+                msg.isNotBlank() ->
+                    "Gagal masuk Google: $msg"
+                else ->
+                    "Gagal masuk dengan akun Google. Periksa akun Google, Google Play Services, dan koneksi internet."
+            }
+            onAuthError(friendly)
         }
     }
 }

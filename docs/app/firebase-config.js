@@ -11,5 +11,5 @@ export const FIREBASE_CONFIG = {
 };
 
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-myrimut-0077a651-6c06-46f1-8415-ce5493d9767f";
-export const BOOTSTRAP_SUPER_ADMIN_EMAIL = "khobarmubtada0901@gmail.com";
+export const BOOTSTRAP_SUPER_ADMIN_EMAIL = "riyadlulmuttaqien7901@gmail.com";
 export const WEB_APP_VERSION = "1.0.5";

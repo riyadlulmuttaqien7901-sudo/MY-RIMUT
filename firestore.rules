@@ -26,7 +26,7 @@ service cloud.firestore {
 
     function isBootstrapSuperAdmin() {
       return isSignedIn() &&
-        request.auth.token.email == 'khobarmubtada0901@gmail.com' &&
+        request.auth.token.email == 'riyadlulmuttaqien7901@gmail.com' &&
         request.auth.token.email_verified == true;
     }
 
@@ -690,7 +690,10 @@ service cloud.firestore {
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /perizinan_cloud/{docId} {
-      allow get, list: if isStaffAdmin() || isPimpinan() || isUstaz() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(docId) && (isStaffAdmin() || isPimpinan() || isUstaz() || isRecipientOrOwner(existing()));
+      allow list: if isStaffAdmin() || isPimpinan() || isUstaz() ||
+        (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
+        (isSignedIn() && 'recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids);
       allow create: if isValidId(docId) && isValidOperationalRecord(incoming(), 'perizinan_cloud') && (
         isStaffAdmin() || isUstaz() || (isApprovedUser() && incoming().ownerUid == request.auth.uid && incoming().status == 'Menunggu')
       );
@@ -698,7 +701,10 @@ service cloud.firestore {
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /pembinaan_cloud/{docId} {
-      allow get, list: if isStaffAdmin() || isPimpinan() || isUstaz();
+      allow get: if isSignedIn() && isValidId(docId) && (isStaffAdmin() || isPimpinan() || isUstaz() || isRecipientOrOwner(existing()));
+      allow list: if isStaffAdmin() || isPimpinan() || isUstaz() ||
+        (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
+        (isSignedIn() && 'recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids);
       allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'pembinaan_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
@@ -732,12 +738,12 @@ service cloud.firestore {
     // Announcements, Agenda & Dakwah (approved users read; Staff Admin / Ustaz manage)
     match /pengumuman_cloud/{docId} {
       allow get, list: if isApprovedUser();
-      allow create, update: if isStaffAdmin() && isValidId(docId) && isValidOperationalRecord(incoming(), 'pengumuman_cloud');
+      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'pengumuman_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /kegiatan_cloud/{docId} {
       allow get, list: if isApprovedUser();
-      allow create, update: if isStaffAdmin() && isValidId(docId) && isValidOperationalRecord(incoming(), 'kegiatan_cloud');
+      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'kegiatan_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /quotes_cloud/{docId} {

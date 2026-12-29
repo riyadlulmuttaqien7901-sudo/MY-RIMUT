@@ -67,7 +67,7 @@ fun DashboardScreen(
     val devProjects by vm.devProjects.collectAsStateWithLifecycle()
     val devDonations by vm.devDonations.collectAsStateWithLifecycle()
     val devExpenses by vm.devExpenses.collectAsStateWithLifecycle()
-    val quotes by vm.quotes.collectAsStateWithLifecycle()
+    val pembinaanList by vm.pembinaanList.collectAsStateWithLifecycle()
     val articles by vm.articles.collectAsStateWithLifecycle()
     val pengumumanList by vm.pengumumanList.collectAsStateWithLifecycle()
     val visiblePengumuman = remember(pengumumanList, role, cloudProfile, user) {
@@ -90,8 +90,16 @@ fun DashboardScreen(
             val sAbsen = absensiList.filter { it.santriId == s.id }
             val sNilai = penilaianList.filter { it.santriId == s.id }
             val sHafalan = hafalanList.filter { it.santriId == s.id }
+            val sPembinaan = pembinaanList.filter { it.santriId == s.id || it.santriNama.equals(s.namaLengkap, ignoreCase = true) }
             val sBills = bills.filter { it.santriId == s.id }
             val sKiriman = kirimanList.filter { it.santriId == s.id && it.status == "Diterima" }
+            val ttlText = buildString {
+                if (s.tempatLahir.isNotBlank()) append(s.tempatLahir)
+                if (s.tanggalLahir.isNotBlank()) {
+                    if (isNotEmpty()) append(", ")
+                    append(Formatters.formatDateId(s.tanggalLahir))
+                }
+            }
             val ok = ExportHelper.writeStudentReportCardPdf(
                 context = context,
                 uri = uri,
@@ -102,10 +110,10 @@ fun DashboardScreen(
                 ustazName = s.ustazPengampuNama,
                 waliName = listOf(s.namaAyah, s.namaIbu).filter { it.isNotBlank() }.joinToString(" / ").ifBlank { user?.fullName.orEmpty() },
                 periodeLabel = sNilai.firstOrNull()?.periode ?: "Berjalan",
-                absensiSummary = "Hadir ${sAbsen.count { it.status == "Hadir" }} • Izin ${sAbsen.count { it.status == "Izin" }} • Sakit ${sAbsen.count { it.status == "Sakit" }} • Alpa ${sAbsen.count { it.status == "Alpa" }}",
+                absensiSummary = "Hadir ${sAbsen.count { it.status == "Hadir" }} • Izin ${sAbsen.count { it.status == "Izin" }} • Sakit ${sAbsen.count { it.status == "Sakit" }} • Alpa ${sAbsen.count { it.status == "Alpa" || it.status.contains("Tanpa", true) }}",
                 penilaianRows = sNilai.map { Triple(it.periode, "${it.rataRata} (${it.predikat})", it.catatanUstaz) },
                 hafalanRows = sHafalan.map { it.kitabNama to "${it.targetHafalan} • Nilai ${it.nilai} (${it.predikat})" },
-                pembinaanNotes = emptyList(),
+                pembinaanNotes = sPembinaan.map { "${Formatters.formatShortDateId(it.tanggal)}: ${it.jenisPelanggaran} (${it.tingkat}) - ${it.tindakan}" },
                 keuanganRows = listOf(
                     "Uang Bulanan Diterima" to Formatters.formatRupiah(
                         sKiriman.filter { SantriFinanceHelper.classifyJenis(it.jenisKiriman) == SantriFinanceHelper.KATEGORI_BULANAN }.sumOf { it.nominal }
@@ -114,7 +122,8 @@ fun DashboardScreen(
                         sKiriman.filter { SantriFinanceHelper.classifyJenis(it.jenisKiriman) == SantriFinanceHelper.KATEGORI_JAJAN }.sumOf { it.nominal }
                     ),
                     "Sisa Tagihan" to Formatters.formatRupiah(sBills.sumOf { (it.nominal - it.terbayar).coerceAtLeast(0L) })
-                )
+                ),
+                ttl = ttlText
             )
             vm.showMessage(if (ok) "Rapor PDF ${s.namaLengkap} berhasil disimpan." else "Gagal membuat Rapor PDF.")
             raporTargetChild = null
@@ -467,6 +476,30 @@ fun DashboardScreen(
             }
         }
 
+        val canViewPustakaAndKalkulator = RoleAccess.canViewPustakaAndKalkulator(
+            role = role,
+            isAlsoUstaz = cloudProfile?.isAlsoUstaz == true
+        )
+        val isIslamicFirstRole = role == UserRole.WALI_SANTRI || role == UserRole.ALUMNI || role == UserRole.JAMAAH
+        if (isIslamicFirstRole) {
+            item(key = "fitur_islami_top_header") {
+                SectionHeader("Fitur Islami", "Akses cepat ibadah harian & kajian pesantren")
+            }
+            item(key = "fitur_islami_top_grid") {
+                val islamicShortcuts = listOfNotNull(
+                    QuickShortcut("Al-Qur'an", Icons.Outlined.ImportContacts, Emerald900, AppRoute.AL_QURAN),
+                    QuickShortcut("Jadwal Sholat", Icons.Outlined.Mosque, Gold700, AppRoute.JADWAL_SHOLAT),
+                    QuickShortcut("Maulid & Qosidah", Icons.Outlined.HistoryEdu, Gold700, AppRoute.BARZANJI),
+                    QuickShortcut("Tawassul & Tahlil", Icons.Outlined.MenuBook, Emerald800, AppRoute.TAHLIL),
+                    QuickShortcut("Sholawat", Icons.Outlined.AutoAwesome, Gold600, AppRoute.SHOLAWAT),
+                    QuickShortcut("Kajian Islami", Icons.Outlined.AutoStories, Emerald600, AppRoute.KAJIAN_ISLAMI),
+                    if (canViewPustakaAndKalkulator) QuickShortcut("Pustaka Kitab", Icons.Outlined.LocalLibrary, Emerald900, AppRoute.PUSTAKA_KITAB) else null,
+                    if (canViewPustakaAndKalkulator) QuickShortcut("Kalkulator", Icons.Outlined.Calculate, Gold700, AppRoute.KALKULATOR_SYARIAH) else null
+                )
+                QuickShortcutGrid(shortcuts = islamicShortcuts, onNavigate = onNavigate)
+            }
+        }
+
         when (role) {
             UserRole.WALI_SANTRI -> {
                 item(key = "dashboard_child_switcher") {
@@ -609,12 +642,42 @@ fun DashboardScreen(
                                         }
                                     }
                                 }
+                                pembinaanList.firstOrNull {
+                                    it.santriId == child.id || it.santriNama.equals(child.namaLengkap, ignoreCase = true)
+                                }?.let { pmb ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = StatusWarningBg,
+                                        modifier = Modifier.fillMaxWidth().clickable { onNavigate(AppRoute.PEMBINAAN) }
+                                    ) {
+                                        Text(
+                                            "Pembinaan Terbaru (${pmb.tingkat}): ${pmb.jenisPelanggaran} • ${pmb.statusPenyelesaian}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = StatusWarning,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = { onNavigate(AppRoute.KIRIMAN_UANG) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                         Text("Kirim Uang Anak", maxLines = 1)
                                     }
                                     OutlinedButton(onClick = { onNavigate(AppRoute.KEUANGAN) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                         Text("Tagihan Bulanan", maxLines = 1)
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onNavigate(AppRoute.PERIZINAN) },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wali_child_perizinan_${child.id}")
+                                    ) {
+                                        Text("Perizinan", maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onNavigate(AppRoute.PEMBINAAN) },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wali_child_pembinaan_${child.id}")
+                                    ) {
+                                        Text("Pembinaan", maxLines = 1)
                                     }
                                 }
                                 FilledTonalButton(
@@ -874,60 +937,36 @@ fun DashboardScreen(
 
         // Adaptive Main Module Grid (3 cols compact / 4 cols expanded)
         item {
-            SectionHeader("Modul Utama MY RIMUT", "Navigasi cepat ke seluruh layanan pesantren")
+            SectionHeader(
+                if (isIslamicFirstRole) "Layanan Pesantren & Komunitas" else "Modul Utama MY RIMUT",
+                if (isIslamicFirstRole) "Layanan akademik, perizinan, administrasi & komunitas" else "Navigasi cepat ke seluruh layanan pesantren"
+            )
         }
         item {
-            val canViewPustakaAndKalkulator = RoleAccess.canViewPustakaAndKalkulator(
-                role = role,
-                isAlsoUstaz = cloudProfile?.isAlsoUstaz == true
-            )
             val shortcuts = when (role) {
-                UserRole.WALI_SANTRI -> listOfNotNull(
+                UserRole.WALI_SANTRI -> listOf(
                     QuickShortcut("Kirim Uang", Icons.Outlined.Payments, StatusSuccess, AppRoute.KIRIMAN_UANG),
-                    QuickShortcut("Penilaian", Icons.Outlined.Grading, Gold600, AppRoute.PENILAIAN),
                     QuickShortcut("Tagihan", Icons.Outlined.ReceiptLong, StatusDanger, AppRoute.KEUANGAN),
+                    QuickShortcut("Perizinan", Icons.Outlined.Badge, StatusInfo, AppRoute.PERIZINAN),
+                    QuickShortcut("Pembinaan", Icons.Outlined.Gavel, StatusWarning, AppRoute.PEMBINAAN),
+                    QuickShortcut("Penilaian", Icons.Outlined.Grading, Gold600, AppRoute.PENILAIAN),
+                    QuickShortcut("Absensi Anak", Icons.Outlined.FactCheck, Emerald700, AppRoute.ABSENSI),
+                    QuickShortcut("Kitab Anak", Icons.Outlined.MenuBook, Emerald800, AppRoute.KITAB_KUNING),
                     QuickShortcut("Pengumuman", Icons.Outlined.Campaign, Emerald800, AppRoute.PENGUMUMAN),
-                    QuickShortcut("Al-Qur'an", Icons.Outlined.ImportContacts, Emerald900, AppRoute.AL_QURAN),
-                    QuickShortcut("Maulid & Qosidah", Icons.Outlined.HistoryEdu, Gold700, AppRoute.BARZANJI),
-                    QuickShortcut("Tawassul & Tahlil", Icons.Outlined.MenuBook, Emerald800, AppRoute.TAHLIL),
-                    QuickShortcut("Sholawat", Icons.Outlined.AutoAwesome, Gold600, AppRoute.SHOLAWAT),
-                    QuickShortcut("Jadwal Sholat", Icons.Outlined.Mosque, Gold700, AppRoute.JADWAL_SHOLAT),
-                    QuickShortcut("Kitab Anak", Icons.Outlined.MenuBook, Emerald700, AppRoute.KITAB_KUNING),
-                    QuickShortcut("Absensi Anak", Icons.Outlined.FactCheck, StatusInfo, AppRoute.ABSENSI),
-                    if (canViewPustakaAndKalkulator) QuickShortcut("Pustaka Kitab", Icons.Outlined.LocalLibrary, Emerald900, AppRoute.PUSTAKA_KITAB) else null,
-                    if (canViewPustakaAndKalkulator) QuickShortcut("Kalkulator", Icons.Outlined.Calculate, Gold700, AppRoute.KALKULATOR_SYARIAH) else null,
-                    QuickShortcut("Kajian", Icons.Outlined.AutoStories, Emerald600, AppRoute.KAJIAN_ISLAMI)
+                    QuickShortcut("Agenda", Icons.Outlined.Event, StatusInfo, AppRoute.KEGIATAN)
                 )
-                UserRole.ALUMNI -> listOfNotNull(
+                UserRole.ALUMNI -> listOf(
                     QuickShortcut("Kirim Dana", Icons.Outlined.Payments, StatusSuccess, AppRoute.KIRIMAN_UANG),
                     QuickShortcut("Alumni", Icons.Outlined.WorkspacePremium, Emerald800, AppRoute.ALUMNI),
                     QuickShortcut("Pembangunan", Icons.Outlined.AccountBalance, FundPembangunan, AppRoute.PEMBANGUNAN),
                     QuickShortcut("Pengumuman", Icons.Outlined.Campaign, Emerald700, AppRoute.PENGUMUMAN),
-                    QuickShortcut("Al-Qur'an", Icons.Outlined.ImportContacts, Emerald900, AppRoute.AL_QURAN),
-                    QuickShortcut("Maulid & Qosidah", Icons.Outlined.HistoryEdu, Gold700, AppRoute.BARZANJI),
-                    if (canViewPustakaAndKalkulator) QuickShortcut("Pustaka Kitab", Icons.Outlined.LocalLibrary, Emerald900, AppRoute.PUSTAKA_KITAB) else null,
-                    if (canViewPustakaAndKalkulator) QuickShortcut("Kalkulator", Icons.Outlined.Calculate, Gold700, AppRoute.KALKULATOR_SYARIAH) else null,
-                    QuickShortcut("Jadwal Sholat", Icons.Outlined.Mosque, Gold600, AppRoute.JADWAL_SHOLAT),
-                    QuickShortcut("Tawassul & Tahlil", Icons.Outlined.MenuBook, Emerald800, AppRoute.TAHLIL),
-                    QuickShortcut("Sholawat", Icons.Outlined.AutoAwesome, Gold600, AppRoute.SHOLAWAT),
-                    QuickShortcut("Kajian Islami", Icons.Outlined.AutoStories, Emerald600, AppRoute.KAJIAN_ISLAMI),
-                    QuickShortcut("Quotes", Icons.Outlined.FormatQuote, Gold700, AppRoute.QUOTES),
                     QuickShortcut("Agenda", Icons.Outlined.Event, StatusInfo, AppRoute.KEGIATAN)
                 )
-                UserRole.JAMAAH -> listOfNotNull(
+                UserRole.JAMAAH -> listOf(
                     QuickShortcut("Kirim Dana", Icons.Outlined.Payments, StatusSuccess, AppRoute.KIRIMAN_UANG),
                     QuickShortcut("Jama'ah", Icons.Outlined.Diversity3, Emerald800, AppRoute.JAMAAH),
                     QuickShortcut("Pembangunan", Icons.Outlined.AccountBalance, FundPembangunan, AppRoute.PEMBANGUNAN),
                     QuickShortcut("Pengumuman", Icons.Outlined.Campaign, Emerald700, AppRoute.PENGUMUMAN),
-                    QuickShortcut("Al-Qur'an", Icons.Outlined.ImportContacts, Emerald900, AppRoute.AL_QURAN),
-                    QuickShortcut("Maulid & Qosidah", Icons.Outlined.HistoryEdu, Gold700, AppRoute.BARZANJI),
-                    if (canViewPustakaAndKalkulator) QuickShortcut("Pustaka Kitab", Icons.Outlined.LocalLibrary, Emerald900, AppRoute.PUSTAKA_KITAB) else null,
-                    if (canViewPustakaAndKalkulator) QuickShortcut("Kalkulator", Icons.Outlined.Calculate, Gold700, AppRoute.KALKULATOR_SYARIAH) else null,
-                    QuickShortcut("Jadwal Sholat", Icons.Outlined.Mosque, Gold600, AppRoute.JADWAL_SHOLAT),
-                    QuickShortcut("Tawassul & Tahlil", Icons.Outlined.MenuBook, Emerald800, AppRoute.TAHLIL),
-                    QuickShortcut("Sholawat", Icons.Outlined.AutoAwesome, Gold600, AppRoute.SHOLAWAT),
-                    QuickShortcut("Kajian Islami", Icons.Outlined.AutoStories, Emerald600, AppRoute.KAJIAN_ISLAMI),
-                    QuickShortcut("Quotes", Icons.Outlined.FormatQuote, Gold700, AppRoute.QUOTES),
                     QuickShortcut("Agenda", Icons.Outlined.Event, StatusInfo, AppRoute.KEGIATAN)
                 )
                 else -> listOfNotNull(
@@ -936,11 +975,14 @@ fun DashboardScreen(
                     if (canViewPustakaAndKalkulator) QuickShortcut("Pustaka Kitab", Icons.Outlined.LocalLibrary, Emerald800, AppRoute.PUSTAKA_KITAB) else null,
                     if (canViewPustakaAndKalkulator) QuickShortcut("Kalkulator", Icons.Outlined.Calculate, Gold600, AppRoute.KALKULATOR_SYARIAH) else null,
                     QuickShortcut("Pengumuman", Icons.Outlined.Campaign, Emerald800, AppRoute.PENGUMUMAN),
+                    QuickShortcut("Agenda", Icons.Outlined.Event, StatusInfo, AppRoute.KEGIATAN),
                     QuickShortcut("Jadwal Sholat", Icons.Outlined.Mosque, Gold600, AppRoute.JADWAL_SHOLAT),
                     QuickShortcut("Tawassul & Tahlil", Icons.Outlined.MenuBook, Emerald800, AppRoute.TAHLIL),
                     QuickShortcut("Sholawat", Icons.Outlined.AutoAwesome, Gold600, AppRoute.SHOLAWAT),
                     if (RoleAccess.canViewKirimanUang(role)) QuickShortcut("Kirim Uang", Icons.Outlined.Payments, StatusSuccess, AppRoute.KIRIMAN_UANG) else null,
                     if (RoleAccess.canViewPenilaian(role)) QuickShortcut("Penilaian", Icons.Outlined.Grading, Gold700, AppRoute.PENILAIAN) else null,
+                    QuickShortcut("Perizinan", Icons.Outlined.Badge, StatusInfo, AppRoute.PERIZINAN),
+                    if (RoleAccess.canViewPembinaan(role)) QuickShortcut("Pembinaan", Icons.Outlined.Gavel, StatusWarning, AppRoute.PEMBINAAN) else null,
                     QuickShortcut("Kitab Kuning", Icons.Outlined.MenuBook, Emerald700, AppRoute.KITAB_KUNING),
                     QuickShortcut("Absensi", Icons.Outlined.FactCheck, Emerald600, AppRoute.ABSENSI),
                     if (RoleAccess.canViewAlumni(role)) QuickShortcut("Alumni", Icons.Outlined.WorkspacePremium, StatusInfo, AppRoute.ALUMNI) else null,
@@ -952,112 +994,7 @@ fun DashboardScreen(
                     QuickShortcut("Laporan PDF", Icons.Outlined.PictureAsPdf, StatusDanger, AppRoute.LAPORAN)
                 )
             }
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val cols = if (maxWidth >= 600.dp) 4 else 3
-                val rows = shortcuts.chunked(cols)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rowItems.forEach { sc ->
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 1.dp,
-                                    shadowElevation = 1.dp,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 92.dp)
-                                        .testTag("dashboard_module_${sc.route.name.lowercase()}")
-                                        .clickable { onNavigate(sc.route) }
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(sc.color.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(sc.icon, contentDescription = sc.label, tint = sc.color, modifier = Modifier.size(22.dp))
-                                        }
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            sc.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                            repeat(cols - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Daily Quote Spotlight
-        quotes.firstOrNull()?.let { todayQuote ->
-            item {
-                ElevatedCard(
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onNavigate(AppRoute.QUOTES) }
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (todayQuote.imageUri.isNotBlank()) {
-                            AsyncImage(
-                                model = todayQuote.imageUri,
-                                contentDescription = "Quotes Islami Hari Ini",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(Emerald950.copy(alpha = 0.62f))
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_quotes_bg),
-                                contentDescription = "Quotes Islami Hari Ini",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize()
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("QUOTES ISLAMI HARI INI", style = MaterialTheme.typography.labelSmall, color = Gold200)
-                            Text(
-                                "“${todayQuote.kutipan}”",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PureWhite,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                "— ${todayQuote.sumber} (${todayQuote.referensi})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Emerald100
-                            )
-                        }
-                    }
-                }
-            }
+            QuickShortcutGrid(shortcuts = shortcuts, onNavigate = onNavigate)
         }
 
         // Latest Announcements (filtered to current user audience)
@@ -1126,6 +1063,67 @@ fun DashboardScreen(
 }
 
 private data class QuickShortcut(val label: String, val icon: ImageVector, val color: Color, val route: AppRoute)
+
+@Composable
+private fun QuickShortcutGrid(
+    shortcuts: List<QuickShortcut>,
+    onNavigate: (AppRoute) -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val cols = if (maxWidth >= 600.dp) 4 else 3
+        val rows = shortcuts.chunked(cols)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            rows.forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowItems.forEach { sc ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 1.dp,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 92.dp)
+                                .testTag("dashboard_module_${sc.route.name.lowercase()}")
+                                .clickable { onNavigate(sc.route) }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(sc.color.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(sc.icon, contentDescription = sc.label, tint = sc.color, modifier = Modifier.size(22.dp))
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    sc.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    repeat(cols - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun FundMiniCard(

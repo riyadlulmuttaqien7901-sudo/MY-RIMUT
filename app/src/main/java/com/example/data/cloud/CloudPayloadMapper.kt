@@ -6,8 +6,10 @@ import com.example.data.model.Kegiatan
 import com.example.data.model.KirimanUang
 import com.example.data.model.Kitab
 import com.example.data.model.MateriKajian
+import com.example.data.model.Pembinaan
 import com.example.data.model.Pengumuman
 import com.example.data.model.PenilaianSantri
+import com.example.data.model.Perizinan
 import com.example.data.model.RekeningPesantren
 import com.example.data.model.StudentBill
 import com.example.data.model.UserRole
@@ -430,7 +432,7 @@ object CloudPayloadMapper {
     }
 
     fun billKey(b: StudentBill): String =
-        sanitizeFirestoreId("bill_${b.nis}_${b.bulanPeriode}_${b.judulTagihan.take(24)}")
+        sanitizeFirestoreId("bill_${b.nis}_${b.bulanPeriode}_${b.judulTagihan.take(40)}")
 
     fun toRecord(
         b: StudentBill,
@@ -663,6 +665,124 @@ object CloudPayloadMapper {
             pemahaman = json.optInt("pemahaman", 80),
             kemampuanMenjelaskan = json.optInt("kemampuanMenjelaskan", 80),
             predikat = json.optString("predikat").ifBlank { rec.category }
+        )
+    }
+
+    fun perizinanKey(item: Perizinan): String =
+        sanitizeFirestoreId("iz_${item.tanggalPengajuan}_${item.nis}_${item.tanggalKeluar}_${item.alasan.take(24)}")
+
+    fun toRecord(
+        item: Perizinan,
+        ownerUid: String,
+        recipientUids: List<String>,
+        updatedBy: String
+    ): CloudOperationalRecord {
+        val json = JSONObject().apply {
+            put("santriNama", item.santriNama)
+            put("nis", item.nis)
+            put("tanggalPengajuan", item.tanggalPengajuan)
+            put("tanggalKeluar", item.tanggalKeluar)
+            put("jamKeluar", item.jamKeluar)
+            put("tanggalKembali", item.tanggalKembali)
+            put("jamKembali", item.jamKembali)
+            put("alasan", item.alasan)
+            put("penanggungJawab", item.penanggungJawab)
+            put("petugasPemberi", item.petugasPemberi)
+            put("status", item.status)
+        }.toString()
+        val cleanRecipients = (recipientUids + ownerUid).filter { it.isNotBlank() }.distinct().take(40)
+        return CloudOperationalRecord(
+            docKey = perizinanKey(item),
+            collectionType = CloudCollections.PERIZINAN,
+            ownerUid = ownerUid,
+            santriNis = item.nis,
+            title = "Izin ${item.santriNama}".take(150),
+            status = item.status.ifBlank { "Menunggu" },
+            category = "Perizinan",
+            dateIso = item.tanggalKeluar.ifBlank { item.tanggalPengajuan },
+            targetAudience = "Wali Santri",
+            recipientUids = cleanRecipients,
+            payloadJson = json,
+            updatedBy = updatedBy
+        )
+    }
+
+    fun toPerizinan(rec: CloudOperationalRecord, resolvedSantriId: Int): Perizinan? {
+        val json = safeJson(rec.payloadJson)
+        val nis = json.optString("nis").ifBlank { rec.santriNis }.trim()
+        val alasan = json.optString("alasan").ifBlank { json.optString("Alasan") }.trim()
+        if (nis.isBlank() && alasan.isBlank()) return null
+        return Perizinan(
+            santriId = resolvedSantriId,
+            santriNama = json.optString("santriNama").ifBlank { rec.title.removePrefix("Izin ").trim() },
+            nis = nis,
+            tanggalPengajuan = json.optString("tanggalPengajuan").ifBlank { rec.dateIso },
+            tanggalKeluar = json.optString("tanggalKeluar").ifBlank { rec.dateIso },
+            jamKeluar = json.optString("jamKeluar").ifBlank { "08:00" },
+            tanggalKembali = json.optString("tanggalKembali").ifBlank { rec.dateIso },
+            jamKembali = json.optString("jamKembali").ifBlank { "17:00" },
+            alasan = alasan.ifBlank { rec.title },
+            penanggungJawab = json.optString("penanggungJawab").ifBlank { "Wali Santri" },
+            petugasPemberi = json.optString("petugasPemberi").ifBlank { rec.updatedBy },
+            status = json.optString("status").ifBlank { rec.status.ifBlank { "Menunggu" } }
+        )
+    }
+
+    fun pembinaanKey(item: Pembinaan, santriNis: String): String =
+        sanitizeFirestoreId("pmb_${item.tanggal}_${santriNis.ifBlank { item.santriNama.take(16) }}_${item.jenisPelanggaran.take(24)}")
+
+    fun toRecord(
+        item: Pembinaan,
+        santriNis: String,
+        ownerUid: String,
+        recipientUids: List<String>,
+        updatedBy: String
+    ): CloudOperationalRecord {
+        val json = JSONObject().apply {
+            put("santriNama", item.santriNama)
+            put("nis", santriNis)
+            put("jenisPelanggaran", item.jenisPelanggaran)
+            put("tingkat", item.tingkat)
+            put("tanggal", item.tanggal)
+            put("kronologi", item.kronologi)
+            put("tindakan", item.tindakan)
+            put("petugas", item.petugas)
+            put("tindakLanjut", item.tindakLanjut)
+            put("statusPenyelesaian", item.statusPenyelesaian)
+        }.toString()
+        val cleanRecipients = recipientUids.filter { it.isNotBlank() }.distinct().take(40)
+        return CloudOperationalRecord(
+            docKey = pembinaanKey(item, santriNis),
+            collectionType = CloudCollections.PEMBINAAN,
+            ownerUid = cleanRecipients.firstOrNull() ?: ownerUid,
+            santriNis = santriNis,
+            title = "${item.jenisPelanggaran} - ${item.santriNama}".take(150),
+            status = item.statusPenyelesaian.ifBlank { "Proses" },
+            category = item.tingkat.ifBlank { "Ringan" },
+            dateIso = item.tanggal,
+            targetAudience = "Wali Santri",
+            recipientUids = cleanRecipients,
+            payloadJson = json,
+            updatedBy = updatedBy
+        )
+    }
+
+    fun toPembinaan(rec: CloudOperationalRecord, resolvedSantriId: Int): Pembinaan? {
+        val json = safeJson(rec.payloadJson)
+        val jenis = json.optString("jenisPelanggaran").ifBlank { rec.title.substringBefore(" - ") }.trim()
+        val nama = json.optString("santriNama").trim()
+        if (jenis.isBlank() || nama.isBlank()) return null
+        return Pembinaan(
+            santriId = resolvedSantriId,
+            santriNama = nama,
+            jenisPelanggaran = jenis,
+            tingkat = json.optString("tingkat").ifBlank { rec.category.ifBlank { "Ringan" } },
+            tanggal = json.optString("tanggal").ifBlank { rec.dateIso },
+            kronologi = json.optString("kronologi"),
+            tindakan = json.optString("tindakan"),
+            petugas = json.optString("petugas").ifBlank { rec.updatedBy },
+            tindakLanjut = json.optString("tindakLanjut"),
+            statusPenyelesaian = json.optString("statusPenyelesaian").ifBlank { rec.status.ifBlank { "Proses" } }
         )
     }
 

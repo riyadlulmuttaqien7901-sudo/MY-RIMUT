@@ -21,7 +21,7 @@ const {
 
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const DATABASE_ID = "ai-studio-android-myrimut-0077a651-6c06-46f1-8415-ce5493d9767f";
-const SUPER_ADMIN_EMAIL = "khobarmubtada0901@gmail.com";
+const SUPER_ADMIN_EMAIL = "riyadlulmuttaqien7901@gmail.com";
 const SUPER_ADMIN_UID = "super_admin_uid";
 const WALI_UID = "wali_user_uid";
 const ALUMNI_UID = "alumni_user_uid";
@@ -594,4 +594,106 @@ test("approved PIMPINAN can read-only list users, santri_lookup, and cloud_audit
   await assertFails(deleteDoc(doc(pimpinanDb, "users", WALI_UID)));
   await assertFails(deleteDoc(doc(pimpinanDb, "santri_lookup", "RM2026010")));
 });
+
+test("perizinan_cloud and pembinaan_cloud sync to linked Wali via recipientUids; Ustaz manages pengumuman and kegiatan (no delete)", async () => {
+  const adminDb = getSuperAdminDb();
+  const waliDb = getUserDb(WALI_UID, "wali@gmail.com");
+  const otherDb = getUserDb(OTHER_UID, "other@gmail.com");
+  const ustazDb = getUserDb(USTAZ_UID, "ustaz@gmail.com");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore(DATABASE_ID);
+    await setDoc(doc(db, "users", WALI_UID), makeUserPayload(WALI_UID, "wali@gmail.com", "WALI_SANTRI", "APPROVED"));
+    await setDoc(doc(db, "users", OTHER_UID), makeUserPayload(OTHER_UID, "other@gmail.com", "WALI_SANTRI", "APPROVED"));
+    await setDoc(doc(db, "users", USTAZ_UID), makeUserPayload(USTAZ_UID, "ustaz@gmail.com", "USTAZ", "APPROVED"));
+  });
+
+  // Wali submits Menunggu leave request
+  await assertSucceeds(
+    setDoc(doc(waliDb, "perizinan_cloud", "iz_test_1"), {
+      docKey: "iz_test_1",
+      collectionType: "perizinan_cloud",
+      ownerUid: WALI_UID,
+      santriNis: "RM001",
+      title: "Izin Ahmad",
+      status: "Menunggu",
+      category: "Perizinan",
+      dateIso: "2026-12-30",
+      targetAudience: "Wali Santri",
+      recipientUids: [WALI_UID],
+      payloadJson: JSON.stringify({ nis: "RM001", santriNama: "Ahmad", alasan: "Acara keluarga", status: "Menunggu" }),
+      updatedBy: "Wali Ahmad",
+      updatedAt: pastNow(),
+    })
+  );
+
+  // Wali cannot update status to Disetujui; Admin can
+  await assertFails(
+    updateDoc(doc(waliDb, "perizinan_cloud", "iz_test_1"), { status: "Disetujui", updatedAt: pastNow() })
+  );
+  await assertSucceeds(
+    updateDoc(doc(adminDb, "perizinan_cloud", "iz_test_1"), { status: "Disetujui", updatedAt: pastNow() })
+  );
+  // Linked Wali reads via recipientUids; unrelated Wali denied
+  await assertSucceeds(getDoc(doc(waliDb, "perizinan_cloud", "iz_test_1")));
+  await assertFails(getDoc(doc(otherDb, "perizinan_cloud", "iz_test_1")));
+
+  // Ustaz creates pembinaan record targeting linked Wali; Wali can read-only
+  await assertSucceeds(
+    setDoc(doc(ustazDb, "pembinaan_cloud", "pmb_test_1"), {
+      docKey: "pmb_test_1",
+      collectionType: "pembinaan_cloud",
+      ownerUid: WALI_UID,
+      santriNis: "RM001",
+      title: "Terlambat - Ahmad",
+      status: "Proses",
+      category: "Ringan",
+      dateIso: "2026-12-30",
+      targetAudience: "Wali Santri",
+      recipientUids: [WALI_UID],
+      payloadJson: JSON.stringify({ nis: "RM001", santriNama: "Ahmad", jenisPelanggaran: "Terlambat" }),
+      updatedBy: "Ust. Hasan",
+      updatedAt: pastNow(),
+    })
+  );
+  await assertSucceeds(getDoc(doc(waliDb, "pembinaan_cloud", "pmb_test_1")));
+  await assertFails(getDoc(doc(otherDb, "pembinaan_cloud", "pmb_test_1")));
+  await assertFails(updateDoc(doc(waliDb, "pembinaan_cloud", "pmb_test_1"), { status: "Selesai", updatedAt: pastNow() }));
+
+  // Ustaz creates pengumuman & kegiatan but cannot delete them
+  await assertSucceeds(
+    setDoc(doc(ustazDb, "pengumuman_cloud", "ann_ustaz_1"), {
+      docKey: "ann_ustaz_1",
+      collectionType: "pengumuman_cloud",
+      ownerUid: USTAZ_UID,
+      title: "Pengumuman Kajian",
+      status: "Diterbitkan",
+      category: "Wali Santri",
+      dateIso: "2026-12-30",
+      targetAudience: "Wali Santri",
+      payloadJson: JSON.stringify({ judul: "Pengumuman Kajian", isi: "Besok malam" }),
+      updatedBy: "Ust. Hasan",
+      updatedAt: pastNow(),
+    })
+  );
+  await assertFails(deleteDoc(doc(ustazDb, "pengumuman_cloud", "ann_ustaz_1")));
+  await assertSucceeds(
+    setDoc(doc(ustazDb, "kegiatan_cloud", "keg_ustaz_1"), {
+      docKey: "keg_ustaz_1",
+      collectionType: "kegiatan_cloud",
+      ownerUid: USTAZ_UID,
+      title: "Muhadhoroh",
+      status: "Terjadwal",
+      category: "Semua Pengguna",
+      dateIso: "2026-12-31",
+      targetAudience: "Semua Pengguna",
+      payloadJson: JSON.stringify({ namaKegiatan: "Muhadhoroh" }),
+      updatedBy: "Ust. Hasan",
+      updatedAt: pastNow(),
+    })
+  );
+  await assertFails(deleteDoc(doc(ustazDb, "kegiatan_cloud", "keg_ustaz_1")));
+  await assertSucceeds(deleteDoc(doc(adminDb, "kegiatan_cloud", "keg_ustaz_1")));
+});
+
 

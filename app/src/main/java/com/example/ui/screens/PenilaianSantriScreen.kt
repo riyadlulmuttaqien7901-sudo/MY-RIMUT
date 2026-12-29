@@ -64,6 +64,8 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
     val allKitab by vm.kitabList.collectAsStateWithLifecycle()
     val allHafalan by vm.hafalanList.collectAsStateWithLifecycle()
     val allPenilaian by vm.penilaianList.collectAsStateWithLifecycle()
+    val allAbsensi by vm.absensiList.collectAsStateWithLifecycle()
+    val allPembinaan by vm.pembinaanList.collectAsStateWithLifecycle()
 
     if (!RoleAccess.canViewPenilaian(role)) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -414,7 +416,9 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
                         onToggleOnlyStudied = { raportOnlyStudied = it },
                         onCopiedMessage = { msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
+                        },
+                        allAbsensi = allAbsensi,
+                        allPembinaan = allPembinaan
                     )
                 }
                 else -> {

@@ -12,7 +12,7 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
-const val BOOTSTRAP_SUPER_ADMIN_EMAIL = "khobarmubtada0901@gmail.com"
+const val BOOTSTRAP_SUPER_ADMIN_EMAIL = "riyadlulmuttaqien7901@gmail.com"
 const val FIREBASE_PROJECT_ID = "gen-lang-client-0963619522"
 
 object AccountStatus {

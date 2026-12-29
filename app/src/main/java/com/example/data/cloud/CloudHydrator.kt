@@ -286,4 +286,76 @@ class CloudHydrator(private val db: MyRimutDatabase) {
             }
         }
     }
+
+    suspend fun syncPerizinan(records: List<CloudOperationalRecord>, currentSantri: List<Santri>) {
+        if (records.isEmpty()) return
+        val allSantri = currentSantri.ifEmpty { edu.getAllSantri().first() }
+        val existing = edu.getAllPerizinan().first()
+        records.forEach { rec ->
+            val resolvedSantriId = allSantri.firstOrNull {
+                rec.santriNis.isNotBlank() && it.nis.equals(rec.santriNis, ignoreCase = true)
+            }?.id ?: 0
+            val mapped = CloudPayloadMapper.toPerizinan(rec, resolvedSantriId) ?: return@forEach
+            val match = existing.firstOrNull {
+                it.nis.equals(mapped.nis, ignoreCase = true) &&
+                    it.tanggalPengajuan == mapped.tanggalPengajuan &&
+                    it.tanggalKeluar == mapped.tanggalKeluar &&
+                    it.alasan.equals(mapped.alasan, ignoreCase = true)
+            }
+            if (match == null) {
+                edu.insertPerizinan(mapped)
+            } else if (
+                (resolvedSantriId > 0 && match.santriId != resolvedSantriId) ||
+                match.status != mapped.status ||
+                match.petugasPemberi != mapped.petugasPemberi ||
+                match.tanggalKembali != mapped.tanggalKembali ||
+                match.jamKembali != mapped.jamKembali
+            ) {
+                edu.insertPerizinan(
+                    mapped.copy(
+                        id = match.id,
+                        santriId = if (resolvedSantriId > 0) resolvedSantriId else match.santriId
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun syncPembinaan(records: List<CloudOperationalRecord>, currentSantri: List<Santri>) {
+        if (records.isEmpty()) return
+        val allSantri = currentSantri.ifEmpty { edu.getAllSantri().first() }
+        val existing = edu.getAllPembinaan().first()
+        records.forEach { rec ->
+            val resolvedSantriId = allSantri.firstOrNull {
+                rec.santriNis.isNotBlank() && it.nis.equals(rec.santriNis, ignoreCase = true)
+            }?.id ?: allSantri.firstOrNull {
+                it.namaLengkap.equals(
+                    runCatching { org.json.JSONObject(rec.payloadJson).optString("santriNama") }.getOrDefault(""),
+                    ignoreCase = true
+                )
+            }?.id ?: 0
+            val mapped = CloudPayloadMapper.toPembinaan(rec, resolvedSantriId) ?: return@forEach
+            val match = existing.firstOrNull {
+                it.santriNama.equals(mapped.santriNama, ignoreCase = true) &&
+                    it.tanggal == mapped.tanggal &&
+                    it.jenisPelanggaran.equals(mapped.jenisPelanggaran, ignoreCase = true)
+            }
+            if (match == null) {
+                edu.insertPembinaan(mapped)
+            } else if (
+                (resolvedSantriId > 0 && match.santriId != resolvedSantriId) ||
+                match.statusPenyelesaian != mapped.statusPenyelesaian ||
+                match.tindakLanjut != mapped.tindakLanjut ||
+                match.tindakan != mapped.tindakan ||
+                match.tingkat != mapped.tingkat
+            ) {
+                edu.insertPembinaan(
+                    mapped.copy(
+                        id = match.id,
+                        santriId = if (resolvedSantriId > 0) resolvedSantriId else match.santriId
+                    )
+                )
+            }
+        }
+    }
 }

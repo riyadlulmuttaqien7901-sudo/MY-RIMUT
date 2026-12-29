@@ -37,7 +37,7 @@ object RoleAccess {
     fun canManageUstaz(role: UserRole): Boolean = role in adminSet
     fun canManageAbsensi(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
     fun canApprovePerizinan(role: UserRole): Boolean = role in adminSet
-    fun canViewPembinaan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN, UserRole.USTAZ)
+    fun canViewPembinaan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN, UserRole.USTAZ, UserRole.WALI_SANTRI)
     fun canManagePembinaan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
     fun canManageKitab(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
     fun canManageMateriAndHafalan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
@@ -55,11 +55,10 @@ object RoleAccess {
     fun canViewKirimanUang(role: UserRole): Boolean = true
     fun canVerifyKirimanUang(role: UserRole): Boolean = role in adminSet
 
-    fun canManageQuotes(role: UserRole): Boolean = role in adminSet
     fun canManageArtikel(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN, UserRole.USTAZ)
     fun canManageDakwah(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
-    fun canManageKegiatan(role: UserRole): Boolean = role in adminSet
-    fun canManagePengumuman(role: UserRole): Boolean = role in adminSet
+    fun canManageKegiatan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
+    fun canManagePengumuman(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
     fun canManageUsers(role: UserRole): Boolean = role in adminSet
     fun canPromoteAdmin(role: UserRole): Boolean = role == UserRole.SUPER_ADMIN
     fun canViewAuditLog(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN)
@@ -234,7 +233,6 @@ enum class AppRoute(val route: String, val label: String) {
     SHOLAWAT("sholawat", "Sholawat"),
     PUSTAKA_KITAB("pustaka_kitab", "Pustaka Kitab"),
     KALKULATOR_SYARIAH("kalkulator_syariah", "Kalkulator Syariah"),
-    QUOTES("quotes", "Quotes Islami"),
     KAJIAN_ISLAMI("kajian_islami", "Kajian Islami"),
     KEGIATAN("kegiatan", "Kegiatan"),
     PENGUMUMAN("pengumuman", "Pengumuman"),

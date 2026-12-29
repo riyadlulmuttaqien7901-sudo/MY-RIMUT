@@ -430,21 +430,34 @@ fun PembinaanScreen(vm: MainViewModel) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             EmptyStateCard(
                 "Akses Terbatas",
-                "Catatan kedisiplinan dan pembinaan santri hanya dapat dilihat oleh Pimpinan, Admin, dan Ustaz berwenang.",
+                "Catatan kedisiplinan dan pembinaan santri hanya dapat dilihat oleh Pimpinan, Admin, Ustaz, dan Wali Santri terkait.",
                 Icons.Outlined.Lock
             )
         }
         return
     }
 
+    val isWali = role == UserRole.WALI_SANTRI
     val santriList by vm.santriList.collectAsStateWithLifecycle()
     val ustazList by vm.ustazList.collectAsStateWithLifecycle()
     val items by vm.pembinaanList.collectAsStateWithLifecycle()
+    val selectedChildId by vm.selectedChildId.collectAsStateWithLifecycle()
+    val linkedIds = vm.linkedSantriIdsForCurrent()
+    val activeWaliIds = remember(santriList, linkedIds, selectedChildId) { vm.scopedSantriIdsForWali(santriList) }
+    val activeWaliNames = remember(santriList, activeWaliIds) {
+        santriList.filter { it.id in activeWaliIds }.map { it.namaLengkap.trim().lowercase() }.toSet()
+    }
     val canManage = RoleAccess.canManagePembinaan(role)
     val scopedSantri = remember(santriList, ustazList, role) { vm.santriForCurrentRole(santriList, ustazList) }
     val scopedIds = remember(scopedSantri) { scopedSantri.map { it.id }.toSet() }
-    val visibleItems = remember(items, role, scopedIds) {
-        if (role == UserRole.USTAZ) items.filter { it.santriId in scopedIds } else items
+    val visibleItems = remember(items, role, scopedIds, activeWaliIds, activeWaliNames) {
+        when (role) {
+            UserRole.USTAZ -> items.filter { it.santriId in scopedIds }
+            UserRole.WALI_SANTRI -> items.filter {
+                it.santriId in activeWaliIds || it.santriNama.trim().lowercase() in activeWaliNames
+            }
+            else -> items
+        }
     }
     var showAdd by remember { mutableStateOf(false) }
     var deletePembinaanTarget by remember { mutableStateOf<Pembinaan?>(null) }
@@ -455,9 +468,25 @@ fun PembinaanScreen(vm: MainViewModel) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item { SectionHeader("Kedisiplinan & Pembinaan", if (role == UserRole.USTAZ) "Catatan perkembangan & pembinaan kelompok kelas Anda" else "Bersifat terbatas khusus pihak berwenang") }
+            if (isWali) {
+                item(key = "pembinaan_child_switcher") { WaliChildSwitcherBar(vm, santriList) }
+            }
+            item {
+                val subtitle = when (role) {
+                    UserRole.WALI_SANTRI -> "Pengumuman dan catatan pembinaan putra/putri Anda (hanya lihat, tersinkron real-time)"
+                    UserRole.USTAZ -> "Catatan perkembangan & pembinaan kelompok kelas Anda"
+                    else -> "Tersinkron otomatis ke akun Orang Tua / Wali Santri terkait"
+                }
+                SectionHeader("Kedisiplinan & Pembinaan", subtitle)
+            }
             if (visibleItems.isEmpty()) {
-                item { EmptyStateCard("Belum Ada Catatan", "Semua santri dalam keadaan tertib.") }
+                item {
+                    EmptyStateCard(
+                        "Belum Ada Catatan",
+                        if (isWali) "Alhamdulillah, belum ada catatan pembinaan untuk ananda saat ini."
+                        else "Semua santri dalam keadaan tertib."
+                    )
+                }
             } else {
                 items(visibleItems, key = { "pmb_${it.id}" }) { p ->
                     ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
