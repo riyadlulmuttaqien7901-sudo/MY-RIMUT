@@ -326,19 +326,18 @@ jobs:
             printf '%s\n' "$FP_OUT"
             {
               echo "### Fingerprint Publik Keystore Rilis (\`upload\`)"
-              echo "Tambahkan SHA-1 & SHA-256 berikut ke **Firebase Console → Project Settings → Your apps → \`id.riyadlulmuttaqien.myrimut.fjpcgi\`**:"
+              echo "Tambahkan SHA-1 & SHA-256 berikut ke **Firebase Console → Project Settings → Your apps → \`id.riyadlulmuttaqien.myrimut.idwozv\`**:"
               echo '```'
               printf '%s\n' "$FP_OUT"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Clean legacy Bahtsul AI & App Check files if left over from sync
+      - name: Clean legacy Bahtsul AI files if left over from sync
         shell: bash
         run: |
           set -euo pipefail
           OBSOLETE_FILES=(
-            "AppCheckInit.kt"
             "BahtsulAiService.kt"
             "BahtsulAiAndResearchScreens.kt"
             "BahtsulAiSettingsScreen.kt"
