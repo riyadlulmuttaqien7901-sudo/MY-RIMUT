@@ -107,6 +107,24 @@ fun AppUpdateAvailableDialog(
             containerColor = Gold50,
             contentColor = Gold700
         )
+        val sizeText = AppUpdateHelper.formatApkSize(release.apkSizeBytes, release.apkSizeLabel)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusPill(
+                text = if (release.isForceUpdate) "Wajib (Opsional Ditunda)" else "Opsional",
+                containerColor = if (release.isForceUpdate) Gold50 else Emerald50,
+                contentColor = if (release.isForceUpdate) Gold700 else Emerald800
+            )
+            if (sizeText.isNotBlank()) {
+                StatusPill(
+                    text = sizeText,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 },
         text = {
@@ -123,13 +141,17 @@ fun AppUpdateAvailableDialog(
                         }
                     }
                 }
-                if (release.publishedDate.isNotBlank()) {
-                    Text(
-                        "Tanggal rilis: ${release.publishedDate} • Kode versi: ${release.latestVersionCode}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                val sizeLabel = AppUpdateHelper.formatApkSize(release.apkSizeBytes, release.apkSizeLabel)
+                val metaParts = buildList {
+                    if (release.publishedDate.isNotBlank()) add("Tanggal rilis: ${release.publishedDate}")
+                    add("Kode versi: ${release.latestVersionCode}")
+                    if (sizeLabel.isNotBlank()) add("Ukuran: $sizeLabel")
                 }
+                Text(
+                    metaParts.joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (isDownloading) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -255,9 +277,20 @@ fun AppShareAndUpdateCard(
                 StatusPill(badgeText, badgeBg, badgeFg)
             }
 
+            val cardSizeText = release?.let { AppUpdateHelper.formatApkSize(it.apkSizeBytes, it.apkSizeLabel) }.orEmpty()
+            val cardReleaseMeta = if (hasUpdate && release != null) {
+                buildList {
+                    if (cardSizeText.isNotBlank()) add("Ukuran: $cardSizeText")
+                    if (release.publishedDate.isNotBlank()) add("Rilis: ${release.publishedDate}")
+                    add(if (release.isForceUpdate) "Pembaruan Wajib (dapat ditunda)" else "Pembaruan Opsional")
+                }.joinToString(" • ")
+            } else ""
             Text(
-                "Versi terpasang: v${BuildConfig.VERSION_NAME} (Kode ${BuildConfig.VERSION_CODE})" +
-                    (if (updateStatusNote.isNotBlank()) "\n$updateStatusNote" else ""),
+                buildList {
+                    add("Versi terpasang: v${BuildConfig.VERSION_NAME} (Kode ${BuildConfig.VERSION_CODE})")
+                    if (cardReleaseMeta.isNotBlank()) add(cardReleaseMeta)
+                    if (updateStatusNote.isNotBlank()) add(updateStatusNote)
+                }.joinToString("\n"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -409,6 +442,10 @@ fun SuperAdminReleaseManagerCard(
     var isSharedToUsers by remember(currentRelease?.isSharedToUsers) {
         mutableStateOf(currentRelease?.isSharedToUsers ?: false)
     }
+    var isForceUpdate by remember(currentRelease?.isForceUpdate) {
+        mutableStateOf(currentRelease?.isForceUpdate ?: false)
+    }
+    val apkSizeDisplay = currentRelease?.let { AppUpdateHelper.formatApkSize(it.apkSizeBytes, it.apkSizeLabel) }.orEmpty()
 
     ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -447,6 +484,36 @@ fun SuperAdminReleaseManagerCard(
             }
 
             if (expanded) {
+                if (currentRelease != null) {
+                    val syncParts = buildList {
+                        if (apkSizeDisplay.isNotBlank()) add("Ukuran APK: $apkSizeDisplay")
+                        if (currentRelease.publishedDate.isNotBlank()) add("Tanggal: ${currentRelease.publishedDate}")
+                        add(if (currentRelease.isForceUpdate) "Jenis: Wajib (info)" else "Jenis: Opsional")
+                        if (currentRelease.updatedBy.isNotBlank()) add("Sumber: ${currentRelease.updatedBy}")
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Emerald50.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                "Ringkasan Rilis Aktif di Firestore",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Emerald900
+                            )
+                            Text(
+                                syncParts.joinToString(" • "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Emerald800
+                            )
+                        }
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = versionName,
@@ -530,6 +597,39 @@ fun SuperAdminReleaseManagerCard(
                         )
                     }
                 }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isForceUpdate) Gold50 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "Tandai Pembaruan Wajib (Info)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isForceUpdate) Gold700 else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                if (isForceUpdate)
+                                    "Ditandai Wajib pada label rilis; dialog di aplikasi tetap opsional & bisa ditunda."
+                                else
+                                    "Ditandai sebagai pembaruan Opsional.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isForceUpdate) Gold700 else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isForceUpdate,
+                            onCheckedChange = { isForceUpdate = it },
+                            modifier = Modifier.testTag("switch_force_update_flag")
+                        )
+                    }
+                }
                 Button(
                     onClick = {
                         val code = versionCodeText.toIntOrNull() ?: 0
@@ -547,6 +647,7 @@ fun SuperAdminReleaseManagerCard(
                             cleanApk.isNotBlank() && !AppUpdateHelper.isSafeHttpsUrl(cleanApk) -> onNotify("URL APK harus diawali https://")
                             cleanJson.isNotBlank() && !AppUpdateHelper.isSafeHttpsUrl(cleanJson) -> onNotify("URL version.json harus diawali https://")
                             else -> {
+                                val sameVersion = currentRelease?.latestVersionCode == code
                                 onSaveRelease(
                                     AppReleaseConfig(
                                         latestVersionName = cleanName,
@@ -555,8 +656,14 @@ fun SuperAdminReleaseManagerCard(
                                         apkDownloadUrl = cleanApk,
                                         versionJsonUrl = cleanJson,
                                         releaseNotes = releaseNotes.trim(),
-                                        publishedDate = Formatters.todayIso(),
-                                        isForceUpdate = false,
+                                        publishedDate = if (sameVersion) {
+                                            currentRelease?.publishedDate.orEmpty().ifBlank { Formatters.todayIso() }
+                                        } else {
+                                            Formatters.todayIso()
+                                        },
+                                        apkSizeBytes = if (sameVersion) (currentRelease?.apkSizeBytes ?: 0L) else 0L,
+                                        apkSizeLabel = if (sameVersion) currentRelease?.apkSizeLabel.orEmpty() else "",
+                                        isForceUpdate = isForceUpdate,
                                         isSharedToUsers = isSharedToUsers,
                                         sharedAtLabel = if (isSharedToUsers) Formatters.nowTimestampLabel() else ""
                                     )

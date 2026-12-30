@@ -3491,8 +3491,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val id = "app_upd_${release.latestVersionCode}"
         if (seenNotifKeys.contains(id)) return
         seenNotifKeys.add(id)
+        val sizeInfo = AppUpdateHelper.formatApkSize(release.apkSizeBytes, release.apkSizeLabel)
+        val kindInfo = if (release.isForceUpdate) "Wajib (dapat ditunda)" else "Opsional"
         val title = "Pembaruan MY RIMUT v${release.latestVersionName} Tersedia"
-        val body = release.releaseNotes.ifBlank { "Versi terbaru aplikasi siap diunduh dari menu Pengaturan." }
+        val baseBody = release.releaseNotes.ifBlank { "Versi terbaru aplikasi siap diunduh dari menu Pengaturan." }
+        val body = if (sizeInfo.isNotBlank()) "$baseBody ($sizeInfo • $kindInfo)" else "$baseBody ($kindInfo)"
         val item = InAppNotificationItem(
             id = id,
             category = "Pengumuman",
@@ -3611,8 +3614,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val actorName = _currentUser.value?.fullName?.ifBlank { "Admin" } ?: "Admin"
+            val existing = _appReleaseConfig.value
+            val sameVersion = existing != null && existing.latestVersionCode == config.latestVersionCode
+            val resolvedSizeBytes = when {
+                config.apkSizeBytes > 0L -> config.apkSizeBytes
+                sameVersion -> existing.apkSizeBytes
+                else -> 0L
+            }
+            val resolvedSizeLabel = AppUpdateHelper.formatApkSize(
+                resolvedSizeBytes,
+                config.apkSizeLabel.ifBlank { if (sameVersion) existing.apkSizeLabel else "" }
+            )
             val finalConfig = config.copy(
-                isForceUpdate = false,
+                apkSizeBytes = resolvedSizeBytes,
+                apkSizeLabel = resolvedSizeLabel,
+                publishedDate = config.publishedDate.ifBlank {
+                    if (sameVersion) existing.publishedDate else Formatters.todayIso()
+                },
+                isForceUpdate = config.isForceUpdate,
                 sharedAtLabel = if (config.isSharedToUsers) Formatters.nowTimestampLabel() else "",
                 updatedBy = actorName
             )

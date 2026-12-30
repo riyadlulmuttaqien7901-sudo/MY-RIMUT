@@ -30,11 +30,19 @@ export function renderSettings(state) {
     const jsonUrl = el('input', { class: 'input', value: rel.versionJsonUrl || '' });
     const notes = el('textarea', { class: 'textarea' }, rel.releaseNotes || '');
     const shareChk = el('input', { type: 'checkbox', checked: Boolean(rel.isSharedToUsers) });
+    const forceChk = el('input', { type: 'checkbox', checked: Boolean(rel.isForceUpdate) });
+    const metaSummary = [
+      rel.apkSizeLabel ? `Ukuran: ${rel.apkSizeLabel}` : '',
+      rel.publishedDate ? `Rilis: ${rel.publishedDate}` : '',
+      rel.isForceUpdate ? 'Jenis: Wajib (info)' : 'Jenis: Opsional',
+      rel.updatedBy ? `Sumber: ${rel.updatedBy}` : ''
+    ].filter(Boolean).join(' • ');
     return el('div', { class: 'card' },
       el('div', { class: 'card-header' },
         el('div', { class: 'card-title' }, 'Panel Rilis APK (Admin & Super Admin)'),
         el('span', { class: `pill ${rel.isSharedToUsers ? 'ok' : 'muted'}` }, rel.isSharedToUsers ? 'Dibagikan' : 'Draf')
       ),
+      metaSummary ? el('div', { class: 'card-meta' }, metaSummary) : null,
       el('div', { class: 'grid-2' },
         el('div', { class: 'field' }, el('label', {}, 'Nama Versi'), vName),
         el('div', { class: 'field' }, el('label', {}, 'Kode Versi'), vCode)
@@ -47,6 +55,10 @@ export function renderSettings(state) {
         el('span', { style: { fontWeight: '700', fontSize: '13.5px' } }, 'Bagikan Update ke Semua Akun'),
         shareChk
       ),
+      el('label', { class: 'switch-row' },
+        el('span', { style: { fontWeight: '600', fontSize: '13px' } }, 'Tandai Pembaruan Wajib (Info label saja)'),
+        forceChk
+      ),
       el('button', { class: 'btn btn-primary btn-block', onClick: async () => {
         try {
           await saveReleaseConfig({
@@ -56,6 +68,7 @@ export function renderSettings(state) {
             apkDownloadUrl: apkUrl.value,
             versionJsonUrl: jsonUrl.value,
             releaseNotes: notes.value,
+            isForceUpdate: forceChk.checked,
             isSharedToUsers: shareChk.checked
           });
           toast(shareChk.checked ? 'Update disimpan & langsung dibagikan ke seluruh akun.' : 'Rilis disimpan sebagai draf (tanpa notif).');

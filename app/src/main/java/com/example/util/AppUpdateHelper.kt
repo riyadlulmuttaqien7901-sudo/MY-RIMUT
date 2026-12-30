@@ -34,6 +34,16 @@ object AppUpdateHelper {
         return clean.startsWith("https://", ignoreCase = true) && clean.length > 10
     }
 
+    fun formatApkSize(bytes: Long, fallbackLabel: String = ""): String {
+        if (fallbackLabel.isNotBlank()) return fallbackLabel.trim()
+        if (bytes <= 0L) return ""
+        return if (bytes >= 1024L * 1024L) {
+            String.format(java.util.Locale.US, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+        } else {
+            "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+        }
+    }
+
     /**
      * Fetches version.json hosted on GitHub Pages (or any HTTPS static host).
      */
@@ -56,6 +66,8 @@ object AppUpdateHelper {
                 val json = JSONObject(body)
                 val code = json.optInt("versionCode", json.optInt("latestVersionCode", 1))
                 val name = json.optString("versionName", json.optString("latestVersionName", "1.0"))
+                val sizeBytes = json.optLong("apkSizeBytes", 0L).coerceAtLeast(0L)
+                val sizeLabel = formatApkSize(sizeBytes, json.optString("apkSizeLabel", ""))
                 AppReleaseConfig(
                     latestVersionName = name,
                     latestVersionCode = code.coerceAtLeast(1),
@@ -64,8 +76,10 @@ object AppUpdateHelper {
                     versionJsonUrl = cleanUrl,
                     releaseNotes = json.optString("releaseNotes", json.optString("changelog", "")),
                     publishedDate = json.optString("publishedDate", ""),
+                    apkSizeBytes = sizeBytes,
+                    apkSizeLabel = sizeLabel,
                     isForceUpdate = json.optBoolean("isForceUpdate", false),
-                    updatedBy = "GitHub Pages"
+                    updatedBy = json.optString("updatedBy", "GitHub Pages").ifBlank { "GitHub Pages" }
                 )
             }
         }
@@ -82,20 +96,28 @@ object AppUpdateHelper {
                 webPageUrl = remote.webPageUrl.ifBlank { cloud.webPageUrl },
                 versionJsonUrl = remote.versionJsonUrl.ifBlank { cloud.versionJsonUrl },
                 apkDownloadUrl = remote.apkDownloadUrl.ifBlank { cloud.apkDownloadUrl },
-                isSharedToUsers = cloud.isSharedToUsers,
-                sharedAtLabel = cloud.sharedAtLabel
+                apkSizeBytes = if (remote.apkSizeBytes > 0L) remote.apkSizeBytes else cloud.apkSizeBytes,
+                apkSizeLabel = remote.apkSizeLabel.ifBlank { formatApkSize(remote.apkSizeBytes) },
+                isSharedToUsers = false,
+                sharedAtLabel = ""
             )
             cloud.latestVersionCode > remote.latestVersionCode -> cloud.copy(
                 webPageUrl = cloud.webPageUrl.ifBlank { remote.webPageUrl },
                 versionJsonUrl = cloud.versionJsonUrl.ifBlank { remote.versionJsonUrl },
-                apkDownloadUrl = cloud.apkDownloadUrl.ifBlank { remote.apkDownloadUrl }
+                apkDownloadUrl = cloud.apkDownloadUrl.ifBlank { remote.apkDownloadUrl },
+                apkSizeLabel = cloud.apkSizeLabel.ifBlank { formatApkSize(cloud.apkSizeBytes) }
             )
             else -> cloud.copy(
                 apkDownloadUrl = cloud.apkDownloadUrl.ifBlank { remote.apkDownloadUrl },
                 webPageUrl = cloud.webPageUrl.ifBlank { remote.webPageUrl },
                 versionJsonUrl = cloud.versionJsonUrl.ifBlank { remote.versionJsonUrl },
                 releaseNotes = cloud.releaseNotes.ifBlank { remote.releaseNotes },
-                publishedDate = cloud.publishedDate.ifBlank { remote.publishedDate }
+                publishedDate = cloud.publishedDate.ifBlank { remote.publishedDate },
+                apkSizeBytes = if (cloud.apkSizeBytes > 0L) cloud.apkSizeBytes else remote.apkSizeBytes,
+                apkSizeLabel = cloud.apkSizeLabel.ifBlank {
+                    remote.apkSizeLabel.ifBlank { formatApkSize(if (cloud.apkSizeBytes > 0L) cloud.apkSizeBytes else remote.apkSizeBytes) }
+                },
+                isForceUpdate = cloud.isForceUpdate || remote.isForceUpdate
             )
         }
     }

@@ -432,20 +432,28 @@ export async function approveOrUpdateUser(target, newRole, newStatus, note = '')
 
 export async function saveReleaseConfig(cfg) {
   const actorName = state.profile?.fullName || 'Admin';
-  await setDoc(doc(db, 'app_meta', 'release_info'), {
+  const prev = state.release || {};
+  const nextCode = Math.max(1, Math.round(Number(cfg.latestVersionCode) || 1));
+  const sameVersion = Number(prev.latestVersionCode) === nextCode;
+  const sizeBytes = Number(cfg.apkSizeBytes ?? (sameVersion ? prev.apkSizeBytes : 0)) || 0;
+  const sizeLabel = String(cfg.apkSizeLabel ?? (sameVersion ? prev.apkSizeLabel : '') || '').trim().slice(0, 30);
+  const payload = {
     latestVersionName: String(cfg.latestVersionName).trim().slice(0, 40),
-    latestVersionCode: Math.max(1, Math.round(Number(cfg.latestVersionCode) || 1)),
+    latestVersionCode: nextCode,
     apkDownloadUrl: String(cfg.apkDownloadUrl || '').trim().slice(0, 500),
     webPageUrl: String(cfg.webPageUrl || '').trim().slice(0, 500),
     versionJsonUrl: String(cfg.versionJsonUrl || '').trim().slice(0, 500),
     releaseNotes: String(cfg.releaseNotes || '').trim().slice(0, 2000),
-    publishedDate: todayIso(),
-    isForceUpdate: false,
+    publishedDate: String(cfg.publishedDate || (sameVersion ? prev.publishedDate : '') || todayIso()).trim().slice(0, 30),
+    isForceUpdate: Boolean(cfg.isForceUpdate ?? (sameVersion ? prev.isForceUpdate : false)),
     isSharedToUsers: Boolean(cfg.isSharedToUsers),
     sharedAtLabel: cfg.isSharedToUsers ? nowLabel() : '',
     updatedBy: actorName.slice(0, 120),
     updatedAt: serverTimestamp()
-  });
+  };
+  if (sizeBytes > 0) payload.apkSizeBytes = Math.min(Math.round(sizeBytes), 524288000);
+  if (sizeLabel) payload.apkSizeLabel = sizeLabel;
+  await setDoc(doc(db, 'app_meta', 'release_info'), payload);
 }
 
 export async function saveUstazDoc(u) {

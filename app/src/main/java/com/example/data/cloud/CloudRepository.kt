@@ -343,6 +343,12 @@ class CloudRepository(
                 "updatedBy" to updatedBy.trim().take(120),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (config.apkSizeBytes > 0L) {
+                payload["apkSizeBytes"] = config.apkSizeBytes.coerceIn(0L, 524_288_000L)
+            }
+            if (config.apkSizeLabel.isNotBlank()) {
+                payload["apkSizeLabel"] = config.apkSizeLabel.trim().take(30)
+            }
             db.collection("app_meta").document("release_info").set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

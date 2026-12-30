@@ -19,6 +19,11 @@ on:
         required: false
         default: 'Pembaruan fitur dan peningkatan stabilitas MY RIMUT.'
         type: string
+      is_force_update:
+        description: 'Tandai pembaruan wajib (label info di aplikasi; dialog tetap opsional)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -142,22 +147,43 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_VERSION_CODE: ${{ inputs.version_code }}
           INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+          INPUT_IS_FORCE_UPDATE: ${{ inputs.is_force_update }}
           REF_NAME: ${{ github.ref_name }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          IS_FORCE="false"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             VNAME="$(printf '%s' "$INPUT_VERSION_NAME" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             VCODE="$(printf '%s' "$INPUT_VERSION_CODE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            NOTES="$INPUT_RELEASE_NOTES"
+            NOTES="$(printf '%s' "$INPUT_RELEASE_NOTES" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            if [ "${INPUT_IS_FORCE_UPDATE}" = "true" ]; then
+              IS_FORCE="true"
+            fi
           else
             TAG="$REF_NAME"
             VNAME="${TAG#v}"
             VCODE="$RUN_NUMBER"
-            NOTES="Rilis otomatis MY RIMUT ${TAG}"
+            NOTES=""
+            # 1) Ambil dari isi GitHub Release jika sudah dibuat sebelumnya
+            if command -v gh >/dev/null 2>&1; then
+              NOTES="$(gh release view "$TAG" --json body --jq '.body // ""' 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
+            fi
+            # 2) Fallback: pesan annotated tag atau commit terbaru
+            if [ -z "$NOTES" ]; then
+              NOTES="$(git tag -l --format='%(contents)' "$TAG" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
+            fi
+            if [ -z "$NOTES" ]; then
+              NOTES="$(git log -1 --pretty=%B 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
+            fi
+          fi
+
+          if [ -z "$NOTES" ]; then
+            NOTES="Pembaruan fitur dan peningkatan stabilitas MY RIMUT v${VNAME}."
           fi
 
           if [ -z "$VNAME" ]; then
@@ -177,13 +203,14 @@ jobs:
             echo "published_date=${TODAY}"
             echo "apk_name=MY-RIMUT-v${VNAME}.apk"
             echo "tag_name=v${VNAME}"
+            echo "is_force_update=${IS_FORCE}"
             echo "release_notes<<${EOF_DELIM}"
             printf '%s\n' "$NOTES"
             echo "${EOF_DELIM}"
           } >> "$GITHUB_OUTPUT"
 
           printf '%s\n' "$NOTES" > /tmp/release_notes.txt
-          echo "Building MY RIMUT v${VNAME} (versionCode=${VCODE})"
+          echo "Building MY RIMUT v${VNAME} (versionCode=${VCODE}, isForceUpdate=${IS_FORCE})"
 
       - name: Check Firebase google-services.json
         shell: bash
@@ -398,55 +425,63 @@ jobs:
             app/build/reports/
           if-no-files-found: ignore
 
-      - name: Generate version.json metadata
+      - name: Inspect built APK binary metadata
+        id: apk_meta
         shell: bash
         env:
-          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
-          RELEASE_NOTES: ${{ steps.meta.outputs.release_notes }}
-          PUBLISHED_DATE: ${{ steps.meta.outputs.published_date }}
-          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
           APK_NAME: ${{ steps.meta.outputs.apk_name }}
-          REPO_OWNER: ${{ github.repository_owner }}
-          REPO_NAME: ${{ github.event.repository.name }}
-          REPO_FULL: ${{ github.repository }}
+          EXPECTED_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          EXPECTED_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          EXPECTED_PACKAGE: id.riyadlulmuttaqien.myrimut.idwozv
         run: |
-          python3 - <<'PY'
-          import json, os
+          set -euo pipefail
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          AAPT2="$(find "$SDK_DIR/build-tools" -maxdepth 2 -type f -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$AAPT2" ] || [ ! -x "$AAPT2" ]; then
+            echo "::error::aapt2 tidak ditemukan di $SDK_DIR/build-tools untuk memverifikasi metadata APK."
+            exit 1
+          fi
 
-          owner = os.environ["REPO_OWNER"].lower()
-          repo_name = os.environ["REPO_NAME"]
-          repo_full = os.environ["REPO_FULL"]
-          tag_name = os.environ["TAG_NAME"]
-          apk_name = os.environ["APK_NAME"]
-          page_base = f"https://{owner}.github.io/{repo_name}/"
+          BADGING="$("$AAPT2" dump badging "$APK_NAME" | head -n 1)"
+          echo "APK badging: $BADGING"
 
-          data = {
-            "versionName": os.environ["VERSION_NAME"],
-            "versionCode": int(os.environ["VERSION_CODE"]),
-            "apkDownloadUrl": f"https://github.com/{repo_full}/releases/download/{tag_name}/{apk_name}",
-            "webPageUrl": page_base,
-            "webAppUrl": f"{page_base}app/",
-            "releaseNotes": os.environ["RELEASE_NOTES"].strip(),
-            "publishedDate": os.environ["PUBLISHED_DATE"],
-            "isForceUpdate": False,
-            "isSharedToUsers": False
-          }
+          APK_PKG="$(printf '%s\n' "$BADGING" | sed -n "s/.*package: name='\([^']*\)'.*/\1/p")"
+          APK_VCODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+          APK_VNAME="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          APK_SIZE_BYTES="$(stat -c%s "$APK_NAME")"
 
-          with open("/tmp/version.json", "w", encoding="utf-8") as f:
-              json.dump(data, f, indent=2, ensure_ascii=False)
-              f.write("\n")
+          if [ "$APK_PKG" != "$EXPECTED_PACKAGE" ]; then
+            echo "::error::Package name APK ($APK_PKG) tidak cocok dengan target ($EXPECTED_PACKAGE)."
+            exit 1
+          fi
+          if [ "$APK_VNAME" != "$EXPECTED_VERSION_NAME" ] || [ "$APK_VCODE" != "$EXPECTED_VERSION_CODE" ]; then
+            echo "::error::Metadata biner APK (v${APK_VNAME}, code ${APK_VCODE}) tidak cocok dengan target (v${EXPECTED_VERSION_NAME}, code ${EXPECTED_VERSION_CODE})."
+            exit 1
+          fi
+          if [ "$APK_SIZE_BYTES" -le 0 ]; then
+            echo "::error::Ukuran file APK tidak valid (${APK_SIZE_BYTES} byte)."
+            exit 1
+          fi
 
-          print("Generated /tmp/version.json:")
-          print(json.dumps(data, indent=2, ensure_ascii=False))
-          PY
+          {
+            echo "package_name=${APK_PKG}"
+            echo "version_name=${APK_VNAME}"
+            echo "version_code=${APK_VCODE}"
+            echo "size_bytes=${APK_SIZE_BYTES}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Verified APK binary: ${APK_PKG} v${APK_VNAME} (code ${APK_VCODE}, ${APK_SIZE_BYTES} bytes)"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Create or update GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ steps.meta.outputs.tag_name }}
-          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_NAME: ${{ steps.apk_meta.outputs.version_name }}
           APK_NAME: ${{ steps.meta.outputs.apk_name }}
           TARGET_SHA: ${{ github.sha }}
         run: |
@@ -469,10 +504,100 @@ jobs:
               --notes-file /tmp/release_notes.txt
           fi
 
+      - name: Verify uploaded GitHub Release APK asset
+        id: verify_asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          APK_SIZE_BYTES: ${{ steps.apk_meta.outputs.size_bytes }}
+          REPO_FULL: ${{ github.repository }}
+          GH_RELEASE_JSON_PATH: /tmp/gh_release.json
+          VERIFIED_RELEASE_PATH: /tmp/verified_release.json
+        run: |
+          set -euo pipefail
+          gh release view "$TAG_NAME" --json tagName,publishedAt,body,url,assets > /tmp/gh_release.json
+          node .github/scripts/publish_release_to_firestore.mjs --verify-asset
+
+      - name: Generate release metadata and version.json
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.apk_meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.apk_meta.outputs.version_code }}
+          APK_DOWNLOAD_URL: ${{ steps.verify_asset.outputs.download_url }}
+          APK_SIZE_BYTES: ${{ steps.verify_asset.outputs.apk_size_bytes }}
+          APK_SIZE_LABEL: ${{ steps.verify_asset.outputs.apk_size_label }}
+          PUBLISHED_DATE: ${{ steps.verify_asset.outputs.published_date }}
+          IS_FORCE_UPDATE: ${{ steps.meta.outputs.is_force_update }}
+          RELEASE_NOTES: ${{ steps.meta.outputs.release_notes }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          owner = os.environ["REPO_OWNER"].lower()
+          repo_name = os.environ["REPO_NAME"]
+          page_base = f"https://{owner}.github.io/{repo_name}/"
+          is_force = os.environ.get("IS_FORCE_UPDATE", "false").lower() == "true"
+
+          data = {
+            "versionName": os.environ["VERSION_NAME"],
+            "versionCode": int(os.environ["VERSION_CODE"]),
+            "apkDownloadUrl": os.environ["APK_DOWNLOAD_URL"],
+            "webPageUrl": page_base,
+            "webAppUrl": f"{page_base}app/",
+            "versionJsonUrl": f"{page_base}version.json",
+            "releaseNotes": os.environ["RELEASE_NOTES"].strip(),
+            "publishedDate": os.environ["PUBLISHED_DATE"],
+            "apkSizeBytes": int(os.environ["APK_SIZE_BYTES"]),
+            "apkSizeLabel": os.environ["APK_SIZE_LABEL"],
+            "isForceUpdate": is_force,
+            "isSharedToUsers": False,
+            "updatedBy": "GitHub Actions CI"
+          }
+
+          with open("/tmp/version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+
+          print("Generated verified /tmp/version.json:")
+          print(json.dumps(data, indent=2, ensure_ascii=False))
+          PY
+
+      - name: Publish verified release metadata to Firebase Firestore
+        shell: bash
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_PROJECT_ID: gen-lang-client-0963619522
+          FIREBASE_DATABASE_ID: ai-studio-android-myrimut-0077a651-6c06-46f1-8415-ce5493d9767f
+          RELEASE_METADATA_PATH: /tmp/version.json
+          VERSION_NAME: ${{ steps.apk_meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.apk_meta.outputs.version_code }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          APK_SIZE_LABEL: ${{ steps.verify_asset.outputs.apk_size_label }}
+          IS_FORCE_UPDATE: ${{ steps.meta.outputs.is_force_update }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FIREBASE_SERVICE_ACCOUNT_JSON:-}" ]; then
+            echo "::error::Secret FIREBASE_SERVICE_ACCOUNT_JSON belum diatur di GitHub Secrets. GitHub Release sudah berhasil dibuat, namun Firestore app_meta/release_info belum diperbarui."
+            {
+              echo "### Secret Firestore Belum Diatur"
+              echo "Tambahkan secret \`FIREBASE_SERVICE_ACCOUNT_JSON\` (Service Account dengan peran IAM minimal \`roles/datastore.user\`) pada **Settings -> Secrets and variables -> Actions** agar Panel Rilis APK otomatis terbarui."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          node .github/scripts/publish_release_to_firestore.mjs --publish
+
           {
-            echo "### Rilis APK Berhasil"
-            echo "- Versi: **v${VERSION_NAME}** (\`${TAG_NAME}\`)"
-            echo "- File: \`${APK_NAME}\`"
+            echo "### Rilis APK & Sinkronisasi Firestore Berhasil"
+            echo "- Versi: **v${VERSION_NAME}** (Kode \`${VERSION_CODE}\`, Tag \`${TAG_NAME}\`)"
+            echo "- File: \`${APK_NAME}\` (${APK_SIZE_LABEL})"
+            echo "- Jenis Pembaruan: \`$( [ "$IS_FORCE_UPDATE" = "true" ] && echo "Wajib (info label; dialog tetap opsional)" || echo "Opsional" )\`"
+            echo "- Status di Panel Rilis APK: **Draf** (versi baru) / **Pertahankan status Admin** (ulang versi sama)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit updated docs/version.json to default branch
@@ -510,4 +635,4 @@ jobs:
           if [ -f /tmp/.remove_gs_json ]; then
             rm -f app/google-services.json /tmp/.remove_gs_json
           fi
-          rm -f my-upload-key.jks /tmp/version.json /tmp/release_notes.txt
+          rm -f my-upload-key.jks /tmp/version.json /tmp/release_notes.txt /tmp/gh_release.json /tmp/verified_release.json

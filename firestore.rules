@@ -290,7 +290,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'latestVersionName', 'latestVersionCode', 'apkDownloadUrl',
           'webPageUrl', 'versionJsonUrl', 'releaseNotes',
-          'publishedDate', 'isForceUpdate', 'isSharedToUsers', 'sharedAtLabel',
+          'publishedDate', 'apkSizeBytes', 'apkSizeLabel',
+          'isForceUpdate', 'isSharedToUsers', 'sharedAtLabel',
           'updatedBy', 'updatedAt'
         ]) &&
         data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
@@ -300,6 +301,8 @@ service cloud.firestore {
         isOptionalBoundedString(data, 'versionJsonUrl', 500) &&
         isOptionalBoundedString(data, 'releaseNotes', 2000) &&
         isOptionalBoundedString(data, 'publishedDate', 30) &&
+        (!('apkSizeBytes' in data) || (data.apkSizeBytes is int && data.apkSizeBytes >= 0 && data.apkSizeBytes <= 524288000)) &&
+        isOptionalBoundedString(data, 'apkSizeLabel', 30) &&
         (!('isForceUpdate' in data) || data.isForceUpdate is bool) &&
         (!('isSharedToUsers' in data) || data.isSharedToUsers is bool) &&
         isOptionalBoundedString(data, 'sharedAtLabel', 40) &&

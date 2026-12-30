@@ -233,6 +233,8 @@ data class AppReleaseConfig(
     val versionJsonUrl: String = "",
     val releaseNotes: String = "",
     val publishedDate: String = "",
+    val apkSizeBytes: Long = 0L,
+    val apkSizeLabel: String = "",
     @get:com.google.firebase.firestore.PropertyName("isForceUpdate")
     @com.google.firebase.firestore.PropertyName("isForceUpdate")
     val isForceUpdate: Boolean = false,

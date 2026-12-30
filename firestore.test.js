@@ -799,4 +799,80 @@ test("security hardening blocks isAlsoUstaz/approvedBy self-escalation, non-Wali
   );
 });
 
+test("app_meta/release_info validates optional APK size fields and staff-only writes", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: "admin@gmail.com" }).firestore();
+  const waliDb = testEnv.authenticatedContext(WALI_UID, { email: "wali@gmail.com" }).firestore();
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "staff_admins", ADMIN_UID), {
+      uid: ADMIN_UID,
+      email: "admin@gmail.com",
+      fullName: "Admin Terpadu",
+      roleCode: "ADMIN",
+      status: "APPROVED",
+      createdAt: pastNow(),
+    });
+    await setDoc(doc(db, "users", ADMIN_UID), makeUserPayload(ADMIN_UID, "admin@gmail.com", "ADMIN", "APPROVED"));
+    await setDoc(doc(db, "users", WALI_UID), makeUserPayload(WALI_UID, "wali@gmail.com", "WALI_SANTRI", "APPROVED"));
+  });
+
+  // Valid with optional apkSizeBytes & apkSizeLabel
+  await assertSucceeds(
+    setDoc(doc(adminDb, "app_meta", "release_info"), {
+      latestVersionName: "1.2.0",
+      latestVersionCode: 10,
+      apkDownloadUrl: "https://github.com/riyadlulmuttaqien7901-sudo/MY-RIMUT/releases/download/v1.2.0/MY-RIMUT-v1.2.0.apk",
+      webPageUrl: "https://riyadlulmuttaqien7901-sudo.github.io/MY-RIMUT/",
+      versionJsonUrl: "https://riyadlulmuttaqien7901-sudo.github.io/MY-RIMUT/version.json",
+      releaseNotes: "Pembaruan fitur dan perbaikan stabilitas.",
+      publishedDate: "2026-12-30",
+      apkSizeBytes: 29779558,
+      apkSizeLabel: "28.4 MB",
+      isForceUpdate: false,
+      isSharedToUsers: false,
+      sharedAtLabel: "",
+      updatedBy: "GitHub Actions CI",
+      updatedAt: pastNow(),
+    })
+  );
+
+  // Backward-compatible without apkSizeBytes / apkSizeLabel
+  await assertSucceeds(
+    setDoc(doc(adminDb, "app_meta", "release_info"), {
+      latestVersionName: "1.2.1",
+      latestVersionCode: 11,
+      updatedAt: pastNow(),
+    })
+  );
+
+  // Reject negative APK size
+  await assertFails(
+    setDoc(doc(adminDb, "app_meta", "release_info"), {
+      latestVersionName: "1.2.2",
+      latestVersionCode: 12,
+      apkSizeBytes: -10,
+      updatedAt: pastNow(),
+    })
+  );
+
+  // Reject unexpected extra field
+  await assertFails(
+    setDoc(doc(adminDb, "app_meta", "release_info"), {
+      latestVersionName: "1.2.2",
+      latestVersionCode: 12,
+      unexpectedField: "nope",
+      updatedAt: pastNow(),
+    })
+  );
+
+  // Non-staff user can read but cannot write
+  await assertSucceeds(getDoc(doc(waliDb, "app_meta", "release_info")));
+  await assertFails(
+    setDoc(doc(waliDb, "app_meta", "release_info"), {
+      latestVersionName: "9.9.9",
+      latestVersionCode: 999,
+      updatedAt: pastNow(),
+    })
+  );
+});
