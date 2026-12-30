@@ -413,8 +413,12 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         (
           (isBootstrapSuperAdmin() && incoming().roleCode == 'SUPER_ADMIN' && incoming().status == 'APPROVED') ||
-          (incoming().roleCode in ['WALI_SANTRI', 'ALUMNI', 'JAMAAH'] && incoming().status == 'APPROVED') ||
-          (incoming().roleCode in ['ADMIN', 'PIMPINAN', 'USTAZ'] && incoming().status == 'PENDING')
+          (incoming().roleCode in ['WALI_SANTRI', 'ALUMNI', 'JAMAAH'] && incoming().status == 'APPROVED' &&
+            (!('isAlsoUstaz' in incoming()) || incoming().isAlsoUstaz == false) &&
+            (!('approvedBy' in incoming()) || incoming().approvedBy == '')) ||
+          (incoming().roleCode in ['ADMIN', 'PIMPINAN', 'USTAZ'] && incoming().status == 'PENDING' &&
+            (!('isAlsoUstaz' in incoming()) || incoming().isAlsoUstaz == false) &&
+            (!('approvedBy' in incoming()) || incoming().approvedBy == ''))
         );
 
       allow update: if isSignedIn() &&
@@ -630,9 +634,14 @@ service cloud.firestore {
       allow update: if isValidId(docId) && isValidOperationalRecord(incoming(), 'student_bills_cloud') && (
         isStaffAdmin() ||
         (isApprovedUser() && isRecipientOrOwner(existing()) &&
+          incoming().docKey == existing().docKey &&
+          incoming().collectionType == existing().collectionType &&
           incoming().santriNis == existing().santriNis &&
           incoming().nominal == existing().nominal &&
-          incoming().status == existing().status)
+          incoming().status == existing().status &&
+          (!('title' in existing()) || incoming().title == existing().title) &&
+          (!('category' in existing()) || incoming().category == existing().category) &&
+          (!('dateIso' in existing()) || incoming().dateIso == existing().dateIso))
       );
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
@@ -695,7 +704,8 @@ service cloud.firestore {
         (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
         (isSignedIn() && 'recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids);
       allow create: if isValidId(docId) && isValidOperationalRecord(incoming(), 'perizinan_cloud') && (
-        isStaffAdmin() || isUstaz() || (isApprovedUser() && incoming().ownerUid == request.auth.uid && incoming().status == 'Menunggu')
+        isStaffAdmin() || isUstaz() ||
+        (isApprovedUser() && userDocData().roleCode == 'WALI_SANTRI' && incoming().ownerUid == request.auth.uid && incoming().status == 'Menunggu')
       );
       allow update: if isStaffAdmin() && isValidId(docId) && isValidOperationalRecord(incoming(), 'perizinan_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
@@ -892,7 +902,9 @@ service cloud.firestore {
         incoming().submittedByUid == request.auth.uid;
       allow update: if isValidId(problemId) && (
         isStaffAdmin() || isPimpinan() ||
-        (canAccessBahtsul() && existing().submittedByUid == request.auth.uid && existing().status == 'BARU')
+        (canAccessBahtsul() && existing().submittedByUid == request.auth.uid &&
+          incoming().submittedByUid == existing().submittedByUid &&
+          existing().status == 'BARU')
       );
       allow delete: if isStaffAdmin() && isValidId(problemId);
     }
@@ -915,7 +927,8 @@ service cloud.firestore {
         incoming().authorUid == request.auth.uid;
       allow update: if isValidId(messageId) && (
         isStaffAdmin() || isPimpinan() ||
-        (canAccessBahtsul() && existing().authorUid == request.auth.uid)
+        (canAccessBahtsul() && existing().authorUid == request.auth.uid &&
+          incoming().authorUid == existing().authorUid)
       );
       allow delete: if isStaffAdmin() && isValidId(messageId);
     }
@@ -965,8 +978,11 @@ service cloud.firestore {
     match /bahtsul_ai_daily_counters/{counterId} {
       allow get: if canAccessBahtsul() && isValidId(counterId);
       allow list: if isStaffAdmin() || isPimpinan();
-      allow create, update: if canAccessBahtsul() && isValidId(counterId) &&
+      allow create: if canAccessBahtsul() && isValidId(counterId) &&
         incoming().count is int && incoming().count >= 0 && incoming().count <= 100000;
+      allow update: if canAccessBahtsul() && isValidId(counterId) &&
+        incoming().count is int && incoming().count >= 0 && incoming().count <= 100000 &&
+        (!('count' in existing()) || incoming().count >= existing().count);
       allow delete: if isSuperAdmin() && isValidId(counterId);
     }
 

@@ -393,7 +393,8 @@ test("cloud_audit_logs are append-only and readable only by Super Admin; app_met
   await assertFails(
     updateDoc(doc(adminDb, "cloud_audit_logs", "log_1"), { detail: "Tampered" })
   );
-  await assertFails(deleteDoc(doc(adminDb, "cloud_audit_logs", "log_1")));
+  await assertFails(deleteDoc(doc(waliDb, "cloud_audit_logs", "log_1")));
+  await assertSucceeds(deleteDoc(doc(adminDb, "cloud_audit_logs", "log_1")));
   await assertFails(getDocs(collection(waliDb, "cloud_audit_logs")));
   await assertSucceeds(getDocs(collection(adminDb, "cloud_audit_logs")));
 
@@ -694,6 +695,108 @@ test("perizinan_cloud and pembinaan_cloud sync to linked Wali via recipientUids;
   );
   await assertFails(deleteDoc(doc(ustazDb, "kegiatan_cloud", "keg_ustaz_1")));
   await assertSucceeds(deleteDoc(doc(adminDb, "kegiatan_cloud", "keg_ustaz_1")));
+});
+
+test("security hardening blocks isAlsoUstaz/approvedBy self-escalation, non-Wali perizinan, bill tampering, and quota counter resets", async () => {
+  const adminDb = getSuperAdminDb();
+  const waliDb = getUserDb(WALI_UID, "wali@gmail.com");
+  const alumniDb = getUserDb(ALUMNI_UID, "alumni@gmail.com");
+
+  // Self-registration cannot claim isAlsoUstaz=true or forge approvedBy
+  await assertFails(
+    setDoc(
+      doc(waliDb, "users", WALI_UID),
+      makeUserPayload(WALI_UID, "wali@gmail.com", "WALI_SANTRI", "APPROVED", { isAlsoUstaz: true })
+    )
+  );
+  await assertFails(
+    setDoc(
+      doc(alumniDb, "users", ALUMNI_UID),
+      makeUserPayload(ALUMNI_UID, "alumni@gmail.com", "ALUMNI", "APPROVED", { approvedBy: SUPER_ADMIN_EMAIL })
+    )
+  );
+
+  // Valid registrations still succeed
+  await assertSucceeds(
+    setDoc(doc(waliDb, "users", WALI_UID), makeUserPayload(WALI_UID, "wali@gmail.com", "WALI_SANTRI", "APPROVED"))
+  );
+  await assertSucceeds(
+    setDoc(doc(alumniDb, "users", ALUMNI_UID), makeUserPayload(ALUMNI_UID, "alumni@gmail.com", "ALUMNI", "APPROVED"))
+  );
+
+  // Alumni cannot create santri perizinan requests
+  await assertFails(
+    setDoc(doc(alumniDb, "perizinan_cloud", "iz_alumni_deny"), {
+      docKey: "iz_alumni_deny",
+      collectionType: "perizinan_cloud",
+      ownerUid: ALUMNI_UID,
+      santriNis: "RM001",
+      title: "Unauthorized Leave",
+      status: "Menunggu",
+      category: "Perizinan",
+      dateIso: "2026-12-30",
+      payloadJson: JSON.stringify({ nis: "RM001" }),
+      updatedAt: pastNow(),
+    })
+  );
+
+  // Linked Wali cannot tamper with bill title/nominal/category/status
+  await assertSucceeds(
+    setDoc(doc(adminDb, "student_bills_cloud", "bill_sec_1"), {
+      docKey: "bill_sec_1",
+      collectionType: "student_bills_cloud",
+      ownerUid: SUPER_ADMIN_UID,
+      santriNis: "RM001",
+      title: "Syahriah Januari",
+      status: "Belum Lunas",
+      category: "Syahriah",
+      nominal: 350000,
+      dateIso: "2026-12-30",
+      recipientUids: [WALI_UID],
+      payloadJson: JSON.stringify({ nominal: 350000, status: "Belum Lunas" }),
+      updatedBy: "Admin",
+      updatedAt: pastNow(),
+    })
+  );
+  await assertFails(
+    updateDoc(doc(waliDb, "student_bills_cloud", "bill_sec_1"), {
+      title: "Gratis",
+      updatedAt: pastNow(),
+    })
+  );
+  await assertFails(
+    updateDoc(doc(waliDb, "student_bills_cloud", "bill_sec_1"), {
+      nominal: 1,
+      updatedAt: pastNow(),
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(waliDb, "student_bills_cloud", "bill_sec_1"), {
+      payloadJson: JSON.stringify({ nominal: 350000, status: "Belum Lunas", statusVerifikasi: "MENUNGGU_VERIFIKASI" }),
+      updatedBy: "Wali Ahmad",
+      updatedAt: pastNow(),
+    })
+  );
+
+  // Alumni (Bahtsul-eligible) cannot reset AI daily counter downward
+  await assertSucceeds(
+    setDoc(doc(alumniDb, "bahtsul_ai_daily_counters", "2026-12-30_global"), {
+      count: 5,
+      updatedAt: pastNow(),
+    })
+  );
+  await assertFails(
+    updateDoc(doc(alumniDb, "bahtsul_ai_daily_counters", "2026-12-30_global"), {
+      count: 0,
+      updatedAt: pastNow(),
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(alumniDb, "bahtsul_ai_daily_counters", "2026-12-30_global"), {
+      count: 6,
+      updatedAt: pastNow(),
+    })
+  );
 });
 
 

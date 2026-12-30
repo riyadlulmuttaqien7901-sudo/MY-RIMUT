@@ -7,7 +7,7 @@ import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderF
 
 private const val PROVIDER_NAME = "PlayIntegrity"
 
-internal fun installVariantAppCheckOnApplicationStart(context: Context): String {
+internal fun installVariantAppCheckOnApplicationStart(context: Context): String? {
     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
         PlayIntegrityAppCheckProviderFactory.getInstance()
     )
@@ -15,5 +15,5 @@ internal fun installVariantAppCheckOnApplicationStart(context: Context): String 
 }
 
 internal fun installVariantAppCheckProvider(context: Context, intent: Intent?): String {
-    return installVariantAppCheckOnApplicationStart(context)
+    return installVariantAppCheckOnApplicationStart(context) ?: PROVIDER_NAME
 }
