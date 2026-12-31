@@ -57,6 +57,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         synchronized(initLock) {
             if (isProviderInstalled) {
+                persistVariantDebugTokenIfPresent(context, intent)
                 Log.d(TAG, "App Check already installed [provider=$installedProviderName]; skipping reinstall.")
                 probeAppCheckTokenSafely(installedProviderName)
                 return
@@ -96,10 +97,25 @@ private fun probeAppCheckTokenSafely(providerName: String) {
                 )
             }
             .addOnFailureListener { error ->
-                Log.e(
-                    TAG,
-                    "App Check token request FAILED [provider=$providerName]: ${formatAppCheckError(error)}"
-                )
+                val detail = formatAppCheckError(error)
+                val isUnregisteredDebug403 = isUnregisteredDebugAttestationHintEnabled() &&
+                    detail.contains("403") &&
+                    detail.contains("App attestation failed", ignoreCase = true)
+                if (isUnregisteredDebug403) {
+                    Log.w(
+                        TAG,
+                        "App Check debug token is not yet registered in Firebase Console " +
+                            "[provider=$providerName]: $detail. " +
+                            "Register the local UUID printed under tag DebugAppCheckProvider in " +
+                            "Firebase Console -> App Check -> Apps -> id.riyadlulmuttaqien.myrimut.idwozv -> Manage debug tokens. " +
+                            "Auth and Firestore continue normally while Enforcement is OFF."
+                    )
+                } else {
+                    Log.e(
+                        TAG,
+                        "App Check token request FAILED [provider=$providerName]: $detail"
+                    )
+                }
             }
     }.onFailure { error ->
         Log.e(

@@ -14,6 +14,10 @@ internal fun installVariantAppCheckOnApplicationStart(context: Context): String?
     return PROVIDER_NAME
 }
 
+internal fun persistVariantDebugTokenIfPresent(context: Context, intent: Intent?): Boolean = false
+
+internal fun isUnregisteredDebugAttestationHintEnabled(): Boolean = false
+
 internal fun installVariantAppCheckProvider(context: Context, intent: Intent?): String {
     return installVariantAppCheckOnApplicationStart(context) ?: PROVIDER_NAME
 }

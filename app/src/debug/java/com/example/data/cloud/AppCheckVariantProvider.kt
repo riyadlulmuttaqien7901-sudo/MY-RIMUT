@@ -18,20 +18,27 @@ internal fun installVariantAppCheckOnApplicationStart(context: Context): String?
     return null
 }
 
-internal fun installVariantAppCheckProvider(context: Context, intent: Intent?): String {
+internal fun persistVariantDebugTokenIfPresent(context: Context, intent: Intent?): Boolean {
     val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-    if (!debugToken.isNullOrEmpty()) {
-        val persistenceKey = FirebaseApp.getInstance().persistenceKey
-        val prefs = context.getSharedPreferences(
-            "$DEBUG_STORE_PREFIX$persistenceKey",
-            Context.MODE_PRIVATE
-        )
-        // Gunakan commit() secara sinkron agar token tersedia sebelum DebugAppCheckProviderFactory membacanya.
-        prefs.edit()
-            .putString(DEBUG_SECRET_KEY, debugToken)
-            .commit()
-        Log.d(TAG, "App Check debug secret configured from launch intent.")
-    } else {
+    if (debugToken.isNullOrEmpty()) return false
+    val persistenceKey = FirebaseApp.getInstance().persistenceKey
+    val prefs = context.getSharedPreferences(
+        "$DEBUG_STORE_PREFIX$persistenceKey",
+        Context.MODE_PRIVATE
+    )
+    // Gunakan commit() secara sinkron agar token tersedia sebelum DebugAppCheckProviderFactory membacanya.
+    prefs.edit()
+        .putString(DEBUG_SECRET_KEY, debugToken)
+        .commit()
+    Log.d(TAG, "App Check debug secret configured from launch intent.")
+    return true
+}
+
+internal fun isUnregisteredDebugAttestationHintEnabled(): Boolean = true
+
+internal fun installVariantAppCheckProvider(context: Context, intent: Intent?): String {
+    val hasIntentToken = persistVariantDebugTokenIfPresent(context, intent)
+    if (!hasIntentToken) {
         Log.w(TAG, "No debug token found in launch intent; SDK will use/generate local debug secret.")
     }
 
