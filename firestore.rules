@@ -429,7 +429,7 @@ service cloud.firestore {
           (isBootstrapSuperAdmin() && incoming().roleCode == 'SUPER_ADMIN' && incoming().status == 'APPROVED') ||
           (incoming().roleCode in ['WALI_SANTRI', 'ALUMNI', 'JAMAAH'] && incoming().status == 'APPROVED' &&
             (!('isAlsoUstaz' in incoming()) || incoming().isAlsoUstaz == false) &&
-            (!('approvedBy' in incoming()) || incoming().approvedBy == '')) ||
+            (!('approvedBy' in incoming()) || incoming().approvedBy == '' || incoming().approvedBy == 'SISTEM_OTOMATIS')) ||
           (incoming().roleCode in ['ADMIN', 'PIMPINAN', 'USTAZ'] && incoming().status == 'PENDING' &&
             (!('isAlsoUstaz' in incoming()) || incoming().isAlsoUstaz == false) &&
             (!('approvedBy' in incoming()) || incoming().approvedBy == ''))

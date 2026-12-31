@@ -145,34 +145,10 @@ function attachApprovedListeners(uid, profile) {
   const publicCols = [COLS.PENGUMUMAN, COLS.KEGIATAN, COLS.QUOTES, COLS.ARTICLES, COLS.KITAB, COLS.MATERI, COLS.REKENING, COLS.DEV_PROJ, COLS.DEV_DON];
   publicCols.forEach((c) => watchCol(c, collection(db, c)));
 
-// Directories - query sesuai Firestore Rules
-
-watchCol(
-  'alumni',
-  query(
-    collection(db, 'alumni_cloud'),
-    where('visibility', '==', 'ALUMNI_NETWORK')
-  ),
-  (items) => { state.alumni = items; }
-);
-
-watchCol(
-  'jamaah',
-  query(
-    collection(db, 'jamaah_cloud'),
-    where('visibility', '==', 'JAMAAH_NETWORK')
-  ),
-  (items) => { state.jamaah = items; }
-);
-
-watchCol(
-  'ustaz',
-  query(
-    collection(db, 'ustaz_cloud'),
-    where('visibility', '==', 'PESANTREN_STAFF')
-  ),
-  (items) => { state.ustaz = items; }
-);
+  // Directories (mandatory visibility filters matching firestore.rules)
+  watchCol('alumni', query(collection(db, 'alumni_cloud'), where('visibility', '==', 'ALUMNI_NETWORK')), (items) => { state.alumni = items; });
+  watchCol('jamaah', query(collection(db, 'jamaah_cloud'), where('visibility', '==', 'JAMAAH_NETWORK')), (items) => { state.jamaah = items; });
+  watchCol('ustaz', query(collection(db, 'ustaz_cloud'), where('visibility', '==', 'PESANTREN_STAFF')), (items) => { state.ustaz = items; });
 
   // Staff/Pimpinan/Ustaz vs Wali scoped operational collections
   if (staff || pimpinan) {
@@ -286,59 +262,180 @@ export async function logoutUser() {
 export async function completeRegistration(form) {
   const u = state.user;
   if (!u) throw new Error('Belum masuk akun Google.');
-  const cleanName = String(form.fullName || '').trim();
+  const cleanName = String(form.fullName || '').trim().slice(0, 100);
   if (cleanName.length < 2) throw new Error('Nama akun minimal 2 karakter.');
-  const roleCode = isBootstrapSuperAdmin(u) ? 'SUPER_ADMIN' : form.roleCode;
-  const status = (isBootstrapSuperAdmin(u) || ['WALI_SANTRI', 'ALUMNI', 'JAMAAH'].includes(roleCode)) ? 'APPROVED' : 'PENDING';
-  const phoneNorm = normalizePhone(form.phone || '');
+  const allowedRoles = ['WALI_SANTRI', 'ALUMNI', 'JAMAAH', 'USTAZ', 'PIMPINAN', 'ADMIN'];
+  const roleCode = isBootstrapSuperAdmin(u)
+    ? 'SUPER_ADMIN'
+    : (allowedRoles.includes(form.roleCode) ? form.roleCode : 'WALI_SANTRI');
+  const autoApproved = isBootstrapSuperAdmin(u) || ['WALI_SANTRI', 'ALUMNI', 'JAMAAH'].includes(roleCode);
+  const status = autoApproved ? 'APPROVED' : 'PENDING';
+  const cleanPhone = String(form.phone || '').trim().slice(0, 30);
+  const phoneNorm = normalizePhone(cleanPhone);
+  const alsoAlumni = roleCode === 'WALI_SANTRI' && Boolean(form.isAlsoAlumni);
+  const alsoJamaah = roleCode === 'WALI_SANTRI' && Boolean(form.isAlsoJamaah);
 
-  let linkedNis = String(form.linkedSantriNis || '').trim();
-  let linkedNames = '';
-  if (roleCode === 'WALI_SANTRI' && phoneNorm) {
-    try {
-      const idx = await getDoc(doc(db, 'wali_phone_index', phoneNorm));
-      if (idx.exists()) {
-        const d = idx.data();
-        if (!linkedNis && Array.isArray(d.santriNisList)) linkedNis = d.santriNisList.join(', ');
-        if (Array.isArray(d.santriNamesList)) linkedNames = d.santriNamesList.join(', ');
+  const rawNis = String(form.linkedSantriNis || '').trim();
+  const typedNisList = rawNis.split(',').map((s) => s.trim()).filter((s) => s.length >= 2);
+  const matchedNis = new Set();
+  const matchedNames = new Set();
+
+  if (roleCode === 'WALI_SANTRI') {
+    if (phoneNorm.length >= 6) {
+      const phoneKey = sanitizeId(phoneNorm);
+      if (/^[a-zA-Z0-9_-]{6,128}$/.test(phoneKey)) {
+        try {
+          const idx = await getDoc(doc(db, 'wali_phone_index', phoneKey));
+          if (idx.exists()) {
+            const d = idx.data();
+            if (Array.isArray(d.santriNisList)) d.santriNisList.forEach((n) => n && matchedNis.add(String(n)));
+            if (Array.isArray(d.santriNamesList)) d.santriNamesList.forEach((n) => n && matchedNames.add(String(n)));
+          }
+        } catch {}
       }
-    } catch {}
+    }
+    for (const nis of typedNisList) {
+      const docId = sanitizeId(nis);
+      if (/^[a-zA-Z0-9_-]{2,128}$/.test(docId)) {
+        try {
+          const lk = await getDoc(doc(db, 'santri_lookup', docId));
+          if (lk.exists()) {
+            const d = lk.data();
+            if (d.nis) matchedNis.add(String(d.nis));
+            if (d.namaLengkap) matchedNames.add(String(d.namaLengkap));
+          }
+        } catch {}
+      }
+    }
   }
+
+  const linkedNis = roleCode === 'WALI_SANTRI'
+    ? Array.from(new Set([...matchedNis, ...typedNisList])).join(',').slice(0, 300)
+    : '';
+  const linkedNames = roleCode === 'WALI_SANTRI'
+    ? Array.from(matchedNames).join(', ').slice(0, 500)
+    : '';
+
+  const approvalNote = roleCode === 'WALI_SANTRI' && linkedNames
+    ? `Aktif otomatis & tersinkron dengan santri: ${linkedNames} (${linkedNis}).`
+    : roleCode === 'WALI_SANTRI' && linkedNis
+      ? `Aktif otomatis. Menunggu data santri NIS ${linkedNis} tersedia di cloud.`
+      : roleCode === 'WALI_SANTRI'
+        ? 'Aktif otomatis. Tambahkan NIS anak atau sesuaikan No. HP Wali agar tersinkron.'
+        : roleCode === 'ALUMNI'
+          ? 'Aktif otomatis & langsung tercatat di direktori alumni.'
+          : roleCode === 'JAMAAH'
+            ? "Aktif otomatis & langsung tercatat di direktori jama'ah."
+            : 'Menunggu konfirmasi Super Admin / Admin Terpadu.';
+
+  const gradDigits = String(form.alumniTahunLulus || '').replace(/\D/g, '').slice(0, 4);
+  const gradYearClean = gradDigits.length === 4 ? gradDigits : '2024';
+  const angkatanRaw = String(form.alumniAngkatan || '').trim().slice(0, 40);
+  const angkatanClean = angkatanRaw.length >= 2 ? angkatanRaw : `Angkatan ${gradYearClean}`;
+  const jamaahDigits = String(form.jamaahTahunBergabung || '').replace(/\D/g, '').slice(0, 4);
+  const jamaahYearClean = jamaahDigits.length === 4 ? jamaahDigits : '2026';
+  const majelisRaw = String(form.jamaahMajelis || '').trim().slice(0, 80);
+  const majelisClean = majelisRaw.length >= 2 ? majelisRaw : 'Majelis Umum';
 
   const profilePayload = {
     uid: u.uid,
-    fullName: cleanName.slice(0, 100),
+    fullName: cleanName,
     googleName: String(u.displayName || '').slice(0, 100),
-    email: String(u.email || '').slice(0, 120),
-    phone: String(form.phone || '').slice(0, 30),
+    email: String(u.email || `${u.uid}@gmail.com`).slice(0, 120),
+    phone: cleanPhone,
     phoneNormalized: phoneNorm,
     roleCode,
     status,
-    linkedSantriNis: linkedNis.slice(0, 300),
-    linkedSantriNames: linkedNames.slice(0, 500),
+    linkedSantriNis: linkedNis,
+    linkedSantriNames: linkedNames,
+    approvalNote: approvalNote.slice(0, 300),
+    approvedBy: autoApproved ? 'SISTEM_OTOMATIS' : '',
     authProvider: 'google.com',
-    isAlsoAlumni: Boolean(form.isAlsoAlumni),
-    isAlsoJamaah: Boolean(form.isAlsoJamaah),
+    isAlsoAlumni: alsoAlumni,
+    isAlsoJamaah: alsoJamaah,
+    alumniTahunLulus: alsoAlumni ? gradYearClean : '',
+    alumniAngkatan: alsoAlumni ? angkatanClean : '',
+    alumniKota: alsoAlumni ? String(form.alumniKota || '').trim().slice(0, 60) : '',
+    jamaahMajelis: alsoJamaah ? majelisClean : '',
+    jamaahTahunBergabung: alsoJamaah ? jamaahYearClean : '',
+    jamaahKota: alsoJamaah ? String(form.jamaahKota || '').trim().slice(0, 60) : '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
 
-  if (state.profile?.status === 'REJECTED') {
-    await updateDoc(doc(db, 'users', u.uid), {
-      fullName: profilePayload.fullName,
-      googleName: profilePayload.googleName,
-      phone: profilePayload.phone,
-      phoneNormalized: phoneNorm,
-      roleCode,
-      status,
-      linkedSantriNis: profilePayload.linkedSantriNis,
-      linkedSantriNames: profilePayload.linkedSantriNames,
-      approvalNote: '',
-      updatedAt: serverTimestamp()
-    });
-  } else {
-    await setDoc(doc(db, 'users', u.uid), profilePayload);
+  try {
+    if (state.profile?.status === 'REJECTED') {
+      await updateDoc(doc(db, 'users', u.uid), {
+        fullName: profilePayload.fullName,
+        googleName: profilePayload.googleName,
+        phone: profilePayload.phone,
+        phoneNormalized: phoneNorm,
+        roleCode,
+        status,
+        linkedSantriNis: profilePayload.linkedSantriNis,
+        linkedSantriNames: profilePayload.linkedSantriNames,
+        approvalNote: autoApproved ? 'Diaktifkan otomatis.' : 'Pengajuan ulang menunggu konfirmasi Super Admin.',
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      await setDoc(doc(db, 'users', u.uid), profilePayload);
+    }
+
+    if (roleCode === 'ALUMNI' || alsoAlumni) {
+      const alumniRef = doc(db, 'alumni_cloud', u.uid);
+      if (!(await getDoc(alumniRef)).exists()) {
+        await setDoc(alumniRef, {
+          userId: u.uid,
+          nis: `RM-ALM-${u.uid.slice(0, 6).toUpperCase()}`,
+          namaLengkap: cleanName,
+          jenisKelamin: 'L',
+          tahunMasuk: '2018',
+          tahunLulus: gradYearClean,
+          angkatan: angkatanClean,
+          kelasTerakhir: 'Ulya',
+          pekerjaan: '',
+          instansi: '',
+          kotaDomisili: String(form.alumniKota || '').trim().slice(0, 60),
+          pesanTestimoni: '',
+          primaryRoleCode: roleCode,
+          visibility: 'ALUMNI_NETWORK',
+          verified: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
+    }
+
+    if (roleCode === 'JAMAAH' || alsoJamaah) {
+      const jamaahRef = doc(db, 'jamaah_cloud', u.uid);
+      if (!(await getDoc(jamaahRef)).exists()) {
+        await setDoc(jamaahRef, {
+          userId: u.uid,
+          kodeJamaah: `JM-${u.uid.slice(0, 6).toUpperCase()}`,
+          namaLengkap: cleanName,
+          jenisKelamin: 'L',
+          kelompokMajelis: majelisClean,
+          tahunBergabung: jamaahYearClean,
+          pekerjaan: '',
+          instansi: '',
+          kotaDomisili: String(form.jamaahKota || '').trim().slice(0, 60),
+          pesanTestimoni: '',
+          statusKeaktifan: 'Aktif',
+          primaryRoleCode: roleCode,
+          visibility: 'JAMAAH_NETWORK',
+          verified: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
+    }
+  } catch (err) {
+    if (err?.code === 'permission-denied' || String(err?.message || '').toLowerCase().includes('insufficient permissions')) {
+      throw new Error('Izin penyimpanan ditolak server. Pastikan data pendaftaran sudah benar lalu coba muat ulang halaman.');
+    }
+    throw err;
   }
+
   toast(status === 'APPROVED' ? 'Akun aktif! Selamat datang di MY RIMUT.' : 'Pendaftaran dikirim. Menunggu persetujuan Admin/Super Admin.');
 }
 

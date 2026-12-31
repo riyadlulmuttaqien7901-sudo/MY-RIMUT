@@ -514,10 +514,14 @@ class CloudRepository(
 
             val alsoAlumni = cleanRole == UserRole.WALI_SANTRI && isAlsoAlumni
             val alsoJamaah = cleanRole == UserRole.WALI_SANTRI && isAlsoJamaah
-            val gradYearClean = alumniTahunLulus.filter { it.isDigit() }.take(4).ifBlank { "2024" }
-            val angkatanClean = alumniAngkatan.trim().take(40).ifBlank { "Angkatan $gradYearClean" }
-            val jamaahYearClean = jamaahTahunBergabung.filter { it.isDigit() }.take(4).ifBlank { "2026" }
-            val jamaahMajelisClean = jamaahMajelis.trim().take(80).ifBlank { "Majelis Umum" }
+            val gradYearDigits = alumniTahunLulus.filter { it.isDigit() }.take(4)
+            val gradYearClean = if (gradYearDigits.length == 4) gradYearDigits else "2024"
+            val angkatanRaw = alumniAngkatan.trim().take(40)
+            val angkatanClean = if (angkatanRaw.length >= 2) angkatanRaw else "Angkatan $gradYearClean"
+            val jamaahYearDigits = jamaahTahunBergabung.filter { it.isDigit() }.take(4)
+            val jamaahYearClean = if (jamaahYearDigits.length == 4) jamaahYearDigits else "2026"
+            val jamaahMajelisRaw = jamaahMajelis.trim().take(80)
+            val jamaahMajelisClean = if (jamaahMajelisRaw.length >= 2) jamaahMajelisRaw else "Majelis Umum"
 
             val userPayload = mapOf(
                 "uid" to uid,
@@ -548,7 +552,8 @@ class CloudRepository(
 
             if (cleanRole == UserRole.ALUMNI || alsoAlumni) {
                 currentPath = "alumni_cloud/$uid"
-                val startYear = alumniTahunMasuk.filter { it.isDigit() }.take(4).ifBlank { "2018" }
+                val startYearDigits = alumniTahunMasuk.filter { it.isDigit() }.take(4)
+                val startYear = if (startYearDigits.length == 4) startYearDigits else "2018"
                 val genNis = "RM-ALM-${uid.take(6).uppercase()}"
                 val alumniPayload = mapOf(
                     "userId" to uid,
@@ -689,6 +694,31 @@ class CloudRepository(
                             "kotaDomisili" to "",
                             "pesanTestimoni" to "",
                             "visibility" to "ALUMNI_NETWORK",
+                            "verified" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            if (cleanRole == UserRole.JAMAAH) {
+                val jamaahRef = db.collection("jamaah_cloud").document(uid)
+                if (!jamaahRef.get().await().exists()) {
+                    jamaahRef.set(
+                        mapOf(
+                            "userId" to uid,
+                            "kodeJamaah" to "JM-${uid.take(6).uppercase()}",
+                            "namaLengkap" to fullName.trim().take(100),
+                            "jenisKelamin" to "L",
+                            "kelompokMajelis" to "Majelis Umum",
+                            "tahunBergabung" to "2026",
+                            "pekerjaan" to "",
+                            "instansi" to "",
+                            "kotaDomisili" to "",
+                            "pesanTestimoni" to "",
+                            "statusKeaktifan" to "Aktif",
+                            "primaryRoleCode" to cleanRole.code,
+                            "visibility" to "JAMAAH_NETWORK",
                             "verified" to true,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
@@ -957,23 +987,27 @@ class CloudRepository(
 
         if (normPhone.length >= 6) {
             val idxId = sanitizeFirestoreId(normPhone)
-            val snap = db.collection("wali_phone_index").document(idxId).get().await()
-            if (snap.exists()) {
-                val nisList = (snap.get("santriNisList") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
-                val namesList = (snap.get("santriNamesList") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
-                matchedNis.addAll(nisList)
-                matchedNames.addAll(namesList)
+            if (idxId.length >= 6 && idxId.matches(Regex("^[a-zA-Z0-9_-]+$"))) {
+                val snap = db.collection("wali_phone_index").document(idxId).get().await()
+                if (snap.exists()) {
+                    val nisList = (snap.get("santriNisList") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+                    val namesList = (snap.get("santriNamesList") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+                    matchedNis.addAll(nisList)
+                    matchedNames.addAll(namesList)
+                }
             }
         }
 
         nisRaw.split(",").map { it.trim() }.filter { it.length >= 2 }.forEach { nis ->
             val docId = sanitizeFirestoreId(nis)
-            val snap = db.collection("santri_lookup").document(docId).get().await()
-            if (snap.exists()) {
-                val sNis = snap.getString("nis").orEmpty()
-                val sName = snap.getString("namaLengkap").orEmpty()
-                if (sNis.isNotBlank()) matchedNis.add(sNis)
-                if (sName.isNotBlank()) matchedNames.add(sName)
+            if (docId.length >= 2 && docId.matches(Regex("^[a-zA-Z0-9_-]+$"))) {
+                val snap = db.collection("santri_lookup").document(docId).get().await()
+                if (snap.exists()) {
+                    val sNis = snap.getString("nis").orEmpty()
+                    val sName = snap.getString("namaLengkap").orEmpty()
+                    if (sNis.isNotBlank()) matchedNis.add(sNis)
+                    if (sName.isNotBlank()) matchedNames.add(sName)
+                }
             }
         }
         return matchedNis.toList() to matchedNames.toList()
