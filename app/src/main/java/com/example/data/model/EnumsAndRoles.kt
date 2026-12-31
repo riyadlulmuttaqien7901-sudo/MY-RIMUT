@@ -3,8 +3,8 @@ package com.example.data.model
 enum class UserRole(val code: String, val label: String, val deskripsi: String) {
     SUPER_ADMIN("SUPER_ADMIN", "Super Admin (Pengembang)", "Pengembang aplikasi MY RIMUT dengan akses penuh ke seluruh sistem, akun, konfigurasi, audit, dan modul"),
     ADMIN("ADMIN", "Admin Terpadu", "Mencakup Bendahara, Petugas Zakat, Petugas Pembangunan, santri, ustaz, kelompok kelas, tagihan, kiriman uang, & alumni"),
-    PIMPINAN("PIMPINAN", "Pimpinan Pesantren", "Mode kontrol dan pengawasan penuh seluruh laporan tanpa mengubah data"),
-    USTAZ("USTAZ", "Ustaz", "Mengelola materi, absensi, hafalan, dan perkembangan santri di kelompok kelasnya"),
+    PIMPINAN("PIMPINAN", "Pimpinan Pesantren", "Hak penuh mengajar (binaan opsional), jadwal mengaji, pengesahan, serta pengawasan seluruh laporan pesantren"),
+    USTAZ("USTAZ", "Ustaz", "Mengelola jadwal mengaji, materi, absensi, hafalan, dan perkembangan santri yang diajar/dibina"),
     BENDAHARA("BENDAHARA", "Admin Terpadu", "Digabung ke peran Admin Terpadu"),
     PETUGAS_ZAKAT("PETUGAS_ZAKAT", "Admin Terpadu", "Digabung ke peran Admin Terpadu"),
     PETUGAS_PEMBANGUNAN("PETUGAS_PEMBANGUNAN", "Admin Terpadu", "Digabung ke peran Admin Terpadu"),
@@ -28,21 +28,26 @@ enum class UserRole(val code: String, val label: String, val deskripsi: String) 
 
 object RoleAccess {
     private val adminSet = setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+    private val academicTeacherSet = setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN, UserRole.USTAZ)
 
-    // Pimpinan is strictly read-only oversight ("hanya mengkontrol")
+    // Pimpinan has read-only oversight for non-teaching modules (finance, zakat, shodaqoh, pembangunan, master CRUD)
     fun isReadOnlyMonitor(role: UserRole): Boolean = role == UserRole.PIMPINAN
+
+    fun isAcademicTeacher(role: UserRole): Boolean = role in academicTeacherSet
+    fun canManageJadwalMengaji(role: UserRole): Boolean = role in academicTeacherSet
+    fun canRatifyDocuments(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.PIMPINAN)
 
     fun canManageSantri(role: UserRole): Boolean = role in adminSet
     fun canViewAllSantri(role: UserRole): Boolean = role !in setOf(UserRole.WALI_SANTRI, UserRole.USTAZ, UserRole.ALUMNI, UserRole.JAMAAH)
     fun canManageUstaz(role: UserRole): Boolean = role in adminSet
-    fun canManageAbsensi(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
+    fun canManageAbsensi(role: UserRole): Boolean = role in academicTeacherSet
     fun canApprovePerizinan(role: UserRole): Boolean = role in adminSet
     fun canViewPembinaan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN, UserRole.USTAZ, UserRole.WALI_SANTRI)
-    fun canManagePembinaan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
-    fun canManageKitab(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
-    fun canManageMateriAndHafalan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
+    fun canManagePembinaan(role: UserRole): Boolean = role in academicTeacherSet
+    fun canManageKitab(role: UserRole): Boolean = role in academicTeacherSet
+    fun canManageMateriAndHafalan(role: UserRole): Boolean = role in academicTeacherSet
     fun canViewPenilaian(role: UserRole): Boolean = role !in setOf(UserRole.ALUMNI, UserRole.JAMAAH)
-    fun canManagePenilaian(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
+    fun canManagePenilaian(role: UserRole): Boolean = role in academicTeacherSet
 
     // Bendahara, Petugas Zakat, and Petugas Pembangunan merged into Admin Terpadu
     fun canManageKeuangan(role: UserRole): Boolean = role in adminSet
@@ -51,14 +56,14 @@ object RoleAccess {
     fun canViewZakat(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN)
     fun canManageShodaqoh(role: UserRole): Boolean = role in adminSet
     fun canManagePembangunan(role: UserRole): Boolean = role in adminSet
-    fun canApprovePembangunan(role: UserRole): Boolean = role == UserRole.SUPER_ADMIN
+    fun canApprovePembangunan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.PIMPINAN)
     fun canViewKirimanUang(role: UserRole): Boolean = true
     fun canVerifyKirimanUang(role: UserRole): Boolean = role in adminSet
 
-    fun canManageArtikel(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN, UserRole.USTAZ)
-    fun canManageDakwah(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
-    fun canManageKegiatan(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
-    fun canManagePengumuman(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.USTAZ)
+    fun canManageArtikel(role: UserRole): Boolean = role in academicTeacherSet
+    fun canManageDakwah(role: UserRole): Boolean = role in academicTeacherSet
+    fun canManageKegiatan(role: UserRole): Boolean = role in academicTeacherSet
+    fun canManagePengumuman(role: UserRole): Boolean = role in academicTeacherSet
     fun canManageUsers(role: UserRole): Boolean = role in adminSet
     fun canPromoteAdmin(role: UserRole): Boolean = role == UserRole.SUPER_ADMIN
     fun canViewAuditLog(role: UserRole): Boolean = role in setOf(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PIMPINAN)
@@ -215,6 +220,7 @@ enum class AppRoute(val route: String, val label: String) {
     SANTRI("santri", "Data Santri"),
     USTAZ("ustaz", "Data Ustaz"),
     ABSENSI("absensi", "Absensi"),
+    JADWAL_MENGAJI("jadwal_mengaji", "Jadwal Mengaji"),
     PERIZINAN("perizinan", "Perizinan"),
     PEMBINAAN("pembinaan", "Pembinaan"),
     KITAB_KUNING("kitab_kuning", "Kajian Kitab Kuning"),

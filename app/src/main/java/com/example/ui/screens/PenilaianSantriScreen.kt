@@ -25,10 +25,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.HafalanKitab
+import com.example.data.model.JadwalMengaji
 import com.example.data.model.Kitab
 import com.example.data.model.PenilaianSantri
 import com.example.data.model.RoleAccess
 import com.example.data.model.Santri
+import com.example.data.model.SantriKitabMap
 import com.example.data.model.UserRole
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -66,6 +68,10 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
     val allPenilaian by vm.penilaianList.collectAsStateWithLifecycle()
     val allAbsensi by vm.absensiList.collectAsStateWithLifecycle()
     val allPembinaan by vm.pembinaanList.collectAsStateWithLifecycle()
+    val allJadwal by vm.jadwalMengajiList.collectAsStateWithLifecycle()
+    val allSantriKitabMap by vm.santriKitabMapList.collectAsStateWithLifecycle()
+    val pimpinanOptions by vm.pimpinanSignerOptions.collectAsStateWithLifecycle()
+    val primaryPimpinanName by vm.primaryPimpinanName.collectAsStateWithLifecycle()
 
     if (!RoleAccess.canViewPenilaian(role)) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -80,7 +86,6 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
 
     val isUstaz = role == UserRole.USTAZ
     val isWali = role == UserRole.WALI_SANTRI
-    val isMonitor = RoleAccess.isReadOnlyMonitor(role)
     val canManage = RoleAccess.canManagePenilaian(role)
 
     val selectedChildId by vm.selectedChildId.collectAsStateWithLifecycle()
@@ -139,6 +144,7 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
         mutableStateOf(if (monthNow in 7..12) "Ganjil" else "Genap")
     }
     var raportOnlyStudied by remember { mutableStateOf(false) }
+    var raportSelectedPimpinan by remember(primaryPimpinanName) { mutableStateOf(primaryPimpinanName) }
 
     val filtered = remember(visibleEvaluations, search, filterPredikat) {
         visibleEvaluations.filter { p ->
@@ -171,18 +177,6 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
         ) {
             if (isWali) {
                 item(key = "penilaian_child_switcher") { WaliChildSwitcherBar(vm, allSantri) }
-            }
-            if (isMonitor) {
-                item {
-                    Surface(shape = RoundedCornerShape(12.dp), color = StatusInfoBg, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            "Mode Kontrol Pimpinan: hanya dapat memantau penilaian & hafalan kitab santri binaan tanpa mengubah data.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StatusInfo,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
             }
             if (isUstaz) {
                 item {
@@ -418,7 +412,13 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         },
                         allAbsensi = allAbsensi,
-                        allPembinaan = allPembinaan
+                        allPembinaan = allPembinaan,
+                        allJadwal = allJadwal,
+                        allSantriKitabMap = allSantriKitabMap,
+                        pimpinanOptions = pimpinanOptions,
+                        defaultPimpinan = primaryPimpinanName,
+                        selectedPimpinan = raportSelectedPimpinan,
+                        onSelectPimpinan = { raportSelectedPimpinan = it }
                     )
                 }
                 else -> {
@@ -495,6 +495,8 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
             santriCandidates = scopedSantri,
             kitabList = scopedKitab,
             hafalanList = visibleHafalan,
+            jadwalList = allJadwal,
+            santriKitabMapList = allSantriKitabMap,
             defaultUstazId = myUstaz?.id ?: 0,
             defaultUstazNama = myUstaz?.namaLengkap ?: (user?.fullName ?: "Ustaz Pembimbing"),
             onDismiss = { showForm = false },
@@ -511,6 +513,8 @@ fun PenilaianSantriScreen(vm: MainViewModel) {
             santriCandidates = scopedSantri,
             kitabList = scopedKitab,
             hafalanList = visibleHafalan,
+            jadwalList = allJadwal,
+            santriKitabMapList = allSantriKitabMap,
             defaultUstazId = existing.ustazId,
             defaultUstazNama = existing.ustazNama,
             onDismiss = { editingItem = null },
@@ -656,6 +660,8 @@ private fun PenilaianFormDialog(
     santriCandidates: List<Santri>,
     kitabList: List<Kitab>,
     hafalanList: List<HafalanKitab>,
+    jadwalList: List<JadwalMengaji>,
+    santriKitabMapList: List<SantriKitabMap>,
     defaultUstazId: Int,
     defaultUstazNama: String,
     onDismiss: () -> Unit,
@@ -690,12 +696,38 @@ private fun PenilaianFormDialog(
         )
     }
     var kitabDikaji by remember { mutableStateOf(initial?.kitabDikaji ?: kajiChoices.firstOrNull()?.namaKitab.orEmpty()) }
+    var pengajarNama by remember { mutableStateOf(initial?.ustazNama ?: defaultUstazNama) }
     var fanIlmu by remember {
         mutableStateOf(
             initial?.fanIlmu?.takeIf { it.isNotBlank() }
                 ?: RaportSemesterEngine.detectFanByKeyword(initial?.kitabDikaji ?: kajiChoices.firstOrNull()?.namaKitab.orEmpty())
                 ?: "Fiqh"
         )
+    }
+    fun autoFillFromMapping(kitabName: String, s: Santri?) {
+        val clean = kitabName.trim()
+        if (clean.isBlank()) return
+        val sNis = s?.nis?.trim()?.lowercase().orEmpty()
+        val ov = santriKitabMapList.firstOrNull {
+            ((s != null && it.santriId == s.id) || (sNis.isNotBlank() && it.santriNis.trim().lowercase() == sNis)) &&
+                it.kitabNama.equals(clean, true)
+        }
+        if (ov != null) {
+            if (ov.pengajarNama.isNotBlank()) pengajarNama = ov.pengajarNama
+            if (ov.fanIlmu.isNotBlank()) fanIlmu = ov.fanIlmu
+            return
+        }
+        val jdw = jadwalList.firstOrNull { j ->
+            j.isActive &&
+                j.kitabNamesList().any { it.equals(clean, true) } &&
+                (s == null || s.id in j.santriIdsList() || (sNis.isNotBlank() && sNis in j.santriNisList().map { it.lowercase() }))
+        }
+        if (jdw != null && jdw.pengajarNama.isNotBlank()) {
+            pengajarNama = jdw.pengajarNama
+        }
+        kitabList.firstOrNull { it.namaKitab.equals(clean, true) }?.bidang?.takeIf { it.isNotBlank() }?.let { b ->
+            RaportSemesterEngine.canonical12Fan.firstOrNull { it.equals(b, true) }?.let { fanIlmu = it }
+        } ?: RaportSemesterEngine.detectFanByKeyword(clean)?.let { fanIlmu = it }
     }
     var kitabDihafal by remember { mutableStateOf(initial?.kitabDihafal ?: hafalChoices.firstOrNull()?.namaKitab.orEmpty()) }
     var capaianHafalan by remember {
@@ -776,7 +808,7 @@ private fun PenilaianFormDialog(
                                 selected = kitabDikaji == k.namaKitab,
                                 onClick = {
                                     kitabDikaji = k.namaKitab
-                                    RaportSemesterEngine.detectFanByKeyword(k.namaKitab)?.let { fanIlmu = it }
+                                    autoFillFromMapping(k.namaKitab, selectedSantri)
                                 },
                                 label = { Text(k.namaKitab.take(18)) }
                             )
@@ -787,9 +819,16 @@ private fun PenilaianFormDialog(
                     kitabDikaji,
                     {
                         kitabDikaji = it
-                        RaportSemesterEngine.detectFanByKeyword(it)?.let { detected -> fanIlmu = detected }
+                        autoFillFromMapping(it, selectedSantri)
                     },
                     label = { Text("Nama Kitab Dikaji") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    pengajarNama,
+                    { pengajarNama = it },
+                    label = { Text("Pengajar Kitab (internal, tidak dicetak di Raport)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -850,6 +889,7 @@ private fun PenilaianFormDialog(
                     val saved = if (initial != null) {
                         initial.copy(
                             periode = periode.trim(),
+                            ustazNama = pengajarNama.trim().ifBlank { initial.ustazNama },
                             kitabDikaji = kitabDikaji.trim(),
                             kitabDihafal = kitabDihafal.trim(),
                             capaianHafalanKitab = capaianHafalan.trim(),
@@ -875,7 +915,7 @@ private fun PenilaianFormDialog(
                             kelas = s.kelas,
                             kelompokKajian = s.kelompokKajian,
                             ustazId = if (defaultUstazId > 0) defaultUstazId else s.ustazPengampuId,
-                            ustazNama = defaultUstazNama,
+                            ustazNama = pengajarNama.trim().ifBlank { defaultUstazNama },
                             periode = periode.trim(),
                             tanggal = Formatters.todayIso(),
                             kitabDikaji = kitabDikaji.trim(),

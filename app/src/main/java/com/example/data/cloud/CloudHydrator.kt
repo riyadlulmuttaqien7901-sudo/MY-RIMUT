@@ -358,4 +358,65 @@ class CloudHydrator(private val db: MyRimutDatabase) {
             }
         }
     }
+
+    suspend fun syncJadwalMengaji(records: List<CloudOperationalRecord>, currentSantri: List<Santri>) {
+        if (records.isEmpty()) return
+        val allSantri = currentSantri.ifEmpty { edu.getAllSantri().first() }
+        val kitabs = edu.getAllKitab().first()
+        val existing = edu.getAllJadwalMengaji().first()
+        records.forEach { rec ->
+            val mapped = CloudPayloadMapper.toJadwalMengaji(rec) ?: return@forEach
+            val resolvedKitabIds = mapped.kitabNamesList().mapNotNull { kName ->
+                kitabs.firstOrNull { it.namaKitab.equals(kName, ignoreCase = true) }?.id
+            }.joinToString(",")
+            val resolvedSantriIds = mapped.santriNisList().mapNotNull { nis ->
+                allSantri.firstOrNull { it.nis.equals(nis, ignoreCase = true) }?.id
+            }.joinToString(",")
+            val enriched = mapped.copy(
+                kitabIdsCsv = resolvedKitabIds.ifBlank { mapped.kitabIdsCsv },
+                santriIdsCsv = resolvedSantriIds.ifBlank { mapped.santriIdsCsv }
+            )
+            val match = existing.firstOrNull {
+                (enriched.scheduleKey.isNotBlank() && it.scheduleKey == enriched.scheduleKey) ||
+                    (it.pengajarNama.equals(enriched.pengajarNama, ignoreCase = true) &&
+                        it.judulJadwal.equals(enriched.judulJadwal, ignoreCase = true))
+            }
+            if (match == null) {
+                edu.insertJadwalMengaji(enriched)
+            } else {
+                edu.insertJadwalMengaji(enriched.copy(id = match.id))
+            }
+        }
+    }
+
+    suspend fun syncSantriKitabMap(records: List<CloudOperationalRecord>, currentSantri: List<Santri>) {
+        if (records.isEmpty()) return
+        val allSantri = currentSantri.ifEmpty { edu.getAllSantri().first() }
+        val kitabs = edu.getAllKitab().first()
+        val existing = edu.getAllSantriKitabMap().first()
+        records.forEach { rec ->
+            val resolvedSantriId = allSantri.firstOrNull {
+                rec.santriNis.isNotBlank() && it.nis.equals(rec.santriNis, ignoreCase = true)
+            }?.id ?: 0
+            val kitabNamaFromJson = runCatching { org.json.JSONObject(rec.payloadJson).optString("kitabNama") }.getOrDefault("")
+            val resolvedKitabId = kitabs.firstOrNull { it.namaKitab.equals(kitabNamaFromJson, ignoreCase = true) }?.id ?: 0
+            val mapped = CloudPayloadMapper.toSantriKitabMap(rec, resolvedSantriId, resolvedKitabId) ?: return@forEach
+            val match = existing.firstOrNull {
+                it.santriNis.equals(mapped.santriNis, ignoreCase = true) &&
+                    it.kitabNama.equals(mapped.kitabNama, ignoreCase = true) &&
+                    it.pengajarNama.equals(mapped.pengajarNama, ignoreCase = true)
+            }
+            if (match == null) {
+                edu.upsertSantriKitabMap(mapped)
+            } else {
+                edu.upsertSantriKitabMap(
+                    mapped.copy(
+                        id = match.id,
+                        santriId = if (resolvedSantriId > 0) resolvedSantriId else match.santriId,
+                        kitabId = if (resolvedKitabId > 0) resolvedKitabId else match.kitabId
+                    )
+                )
+            }
+        }
+    }
 }

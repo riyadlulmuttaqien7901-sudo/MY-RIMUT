@@ -383,6 +383,7 @@ fun PenggunaScreen(vm: MainViewModel) {
     val cloudAuditLogs by vm.cloudAuditLogs.collectAsStateWithLifecycle()
     val localAuditLogs by vm.auditLogs.collectAsStateWithLifecycle()
     val cloudAppMeta by vm.cloudAppMeta.collectAsStateWithLifecycle()
+    val pesantrenConfig by vm.pesantrenConfig.collectAsStateWithLifecycle()
     val isSyncing by vm.isSyncingCloud.collectAsStateWithLifecycle()
     val canManage = RoleAccess.canManageUsers(role)
     val canPromoteAdmin = RoleAccess.canPromoteAdmin(role)
@@ -633,6 +634,33 @@ fun PenggunaScreen(vm: MainViewModel) {
                                 }
                                 if (u.roleCode == UserRole.USTAZ.code && u.status == AccountStatus.APPROVED) {
                                     Text("Tersinkron ke Data Ustaz ✓", style = MaterialTheme.typography.labelSmall, color = Emerald800, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (u.roleCode == UserRole.PIMPINAN.code && u.status == AccountStatus.APPROVED) {
+                                    val isPrimary = pesantrenConfig.primaryPimpinanUid == u.uid ||
+                                        (pesantrenConfig.primaryPimpinanUid.isBlank() && pesantrenConfig.primaryPimpinanName.equals(u.fullName, ignoreCase = true))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (isPrimary) {
+                                            StatusPill("Pimpinan Utama PDF", Gold50, Gold700)
+                                        } else {
+                                            Text(
+                                                "Pimpinan Terdaftar (binaan opsional)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (canManage && !isPrimary) {
+                                            TextButton(
+                                                onClick = { vm.setPrimaryPimpinan(u) },
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("set_primary_pimpinan_${u.uid}")
+                                            ) {
+                                                Text("Jadikan Pimpinan Utama", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
                                 }
                                 if (u.linkedSantriNames.isNotBlank()) {
                                     Text("Anak Tersinkron: ${u.linkedSantriNames}", style = MaterialTheme.typography.labelSmall, color = Emerald800)
@@ -1025,6 +1053,7 @@ fun LaporanScreen(vm: MainViewModel) {
     val kirimanList by vm.kirimanUangList.collectAsStateWithLifecycle()
     val alumniList by vm.alumniList.collectAsStateWithLifecycle()
     val jamaahList by vm.jamaahList.collectAsStateWithLifecycle()
+    val primaryPimpinanName by vm.primaryPimpinanName.collectAsStateWithLifecycle()
 
     var pendingReportKey by remember { mutableStateOf("keuangan") }
 
@@ -1060,7 +1089,15 @@ fun LaporanScreen(vm: MainViewModel) {
                 else -> "Laporan Kas Operasional MY RIMUT" to
                     opsTransactions.map { "${it.nomorTransaksi} (${it.tipe})" to "${Formatters.formatRupiah(it.nominal)} • ${it.kategori}" }
             }
-            val ok = ExportHelper.writeReportPdf(context, uri, title, Formatters.currentMonthPeriod(), user?.fullName ?: "Pengurus", rows)
+            val ok = ExportHelper.writeReportPdf(
+                context = context,
+                uri = uri,
+                reportTitle = title,
+                periodLabel = Formatters.currentMonthPeriod(),
+                officerName = user?.fullName ?: "Pengurus",
+                rows = rows,
+                pimpinanName = primaryPimpinanName
+            )
             vm.showMessage(if (ok) "Laporan PDF berhasil disimpan." else "Gagal menulis berkas PDF.")
         }
     }

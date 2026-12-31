@@ -88,6 +88,7 @@ fun EksplorasiDataScreen(vm: MainViewModel) {
     val pembinaanList by vm.pembinaanList.collectAsStateWithLifecycle()
     val bills by vm.bills.collectAsStateWithLifecycle()
     val kirimanList by vm.kirimanUangList.collectAsStateWithLifecycle()
+    val primaryPimpinanName by vm.primaryPimpinanName.collectAsStateWithLifecycle()
     val isSyncingSheets by vm.isSyncingWorkspace.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableStateOf(ExploreTab.SANTRI) }
@@ -413,7 +414,8 @@ fun EksplorasiDataScreen(vm: MainViewModel) {
                         sKiriman.filter { SantriFinanceHelper.classifyJenis(it.jenisKiriman) == SantriFinanceHelper.KATEGORI_JAJAN }.sumOf { it.nominal }
                     ),
                     "Sisa Tagihan Belum Lunas" to Formatters.formatRupiah(sBills.sumOf { (it.nominal - it.terbayar).coerceAtLeast(0L) })
-                )
+                ),
+                pimpinanName = primaryPimpinanName
             )
             vm.showMessage(if (ok) "Rapor PDF ${s.namaLengkap} berhasil disimpan." else "Gagal membuat Rapor PDF.")
             raporTargetSantri = null

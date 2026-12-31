@@ -8,6 +8,7 @@ import androidx.room.Update
 import com.example.data.model.Absensi
 import com.example.data.model.Alumni
 import com.example.data.model.HafalanKitab
+import com.example.data.model.JadwalMengaji
 import com.example.data.model.Jamaah
 import com.example.data.model.Kitab
 import com.example.data.model.MateriKajian
@@ -15,6 +16,7 @@ import com.example.data.model.Pembinaan
 import com.example.data.model.PenilaianSantri
 import com.example.data.model.Perizinan
 import com.example.data.model.Santri
+import com.example.data.model.SantriKitabMap
 import com.example.data.model.Ustaz
 import kotlinx.coroutines.flow.Flow
 
@@ -55,12 +57,12 @@ interface EducationDao {
     @Query("DELETE FROM ustaz WHERE id = :id")
     suspend fun deleteUstaz(id: Int)
 
-    // Absensi (unique index on santriId, tanggal, sesi prevents duplicate!)
+    // Absensi (unique index on santriId, tanggal, sesi, kitabId, jadwalId allows multi-kitab attendance per day/session!)
     @Query("SELECT * FROM absensi ORDER BY tanggal DESC, id DESC")
     fun getAllAbsensi(): Flow<List<Absensi>>
 
-    @Query("SELECT COUNT(*) FROM absensi WHERE santriId = :santriId AND tanggal = :tanggal AND sesi = :sesi")
-    suspend fun countAbsensiDuplicate(santriId: Int, tanggal: String, sesi: String): Int
+    @Query("SELECT COUNT(*) FROM absensi WHERE santriId = :santriId AND tanggal = :tanggal AND sesi = :sesi AND kitabId = :kitabId AND jadwalId = :jadwalId")
+    suspend fun countAbsensiDuplicate(santriId: Int, tanggal: String, sesi: String, kitabId: Int = 0, jadwalId: Int = 0): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAbsensi(absensi: Absensi)
@@ -178,4 +180,27 @@ interface EducationDao {
 
     @Query("DELETE FROM penilaian_santri WHERE id = :id")
     suspend fun deletePenilaianSantri(id: Int)
+
+    // Jadwal Mengaji (1 Ustaz/Pimpinan -> >=1 Kitab -> >=1 Waktu/Sesi + Hari -> List Santri)
+    @Query("SELECT * FROM jadwal_mengaji ORDER BY isActive DESC, pengajarNama ASC, judulJadwal ASC")
+    fun getAllJadwalMengaji(): Flow<List<JadwalMengaji>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertJadwalMengaji(item: JadwalMengaji): Long
+
+    @Update
+    suspend fun updateJadwalMengaji(item: JadwalMengaji)
+
+    @Query("DELETE FROM jadwal_mengaji WHERE id = :id")
+    suspend fun deleteJadwalMengaji(id: Int)
+
+    // Pemetaan Santri <-> Kitab <-> Ustaz/Pimpinan (per-santri override)
+    @Query("SELECT * FROM santri_kitab_map ORDER BY santriNama ASC, kitabNama ASC")
+    fun getAllSantriKitabMap(): Flow<List<SantriKitabMap>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSantriKitabMap(item: SantriKitabMap): Long
+
+    @Query("DELETE FROM santri_kitab_map WHERE id = :id")
+    suspend fun deleteSantriKitabMap(id: Int)
 }

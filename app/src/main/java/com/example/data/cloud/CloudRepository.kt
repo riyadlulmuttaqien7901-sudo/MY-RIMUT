@@ -1555,6 +1555,47 @@ class CloudRepository(
         }
     }
 
+    // --- Shared Pesantren Config (Primary Pimpinan Signer for PDF Kwitansi & Raport) ---
+
+    fun observePesantrenConfig(): Flow<CloudPesantrenConfig?> = flow {
+        val path = "app_meta/pesantren_config"
+        callbackFlow {
+            val registration = db.collection("app_meta").document("pesantren_config")
+                .addSnapshotListener { snap, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.GET, path)
+                        trySend(null)
+                        return@addSnapshotListener
+                    }
+                    trySend(snap?.toObject(CloudPesantrenConfig::class.java))
+                }
+            awaitClose { registration.remove() }
+        }.collect { emit(it) }
+    }
+
+    suspend fun savePesantrenConfig(primaryPimpinanUid: String, primaryPimpinanName: String): Result<Unit> {
+        val uid = requireUserId()
+        val path = "app_meta/pesantren_config"
+        return try {
+            db.collection("app_meta").document("pesantren_config")
+                .set(
+                    mapOf(
+                        "primaryPimpinanUid" to primaryPimpinanUid.trim().take(128),
+                        "primaryPimpinanName" to primaryPimpinanName.trim().take(120),
+                        "updatedBy" to (auth.currentUser?.email ?: uid).take(120),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- Alumni Admin Terpadu & Super Admin Parity ---
 
     suspend fun upsertAlumniProfile(profile: CloudAlumniProfile): Result<Unit> {

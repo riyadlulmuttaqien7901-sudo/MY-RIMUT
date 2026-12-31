@@ -25,6 +25,12 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+data class ReceiptTableRow(
+    val item: String,
+    val keterangan: String = "",
+    val jumlah: Long? = null
+)
+
 data class ReceiptPreviewData(
     val title: String,
     val nomorKuitansi: String,
@@ -34,8 +40,25 @@ data class ReceiptPreviewData(
     val tujuan: String,
     val metode: String,
     val petugas: String,
-    val note: String = ""
+    val note: String = "",
+    val tableRows: List<ReceiptTableRow> = emptyList(),
+    val statusLabel: String = "Terverifikasi",
+    val pihakLabel: String = "Diterima Dari",
+    val pimpinanSignerName: String = ""
 )
+
+data class TeacherOption(
+    val id: String,
+    val nama: String,
+    val roleCode: String, // "USTAZ" or "PIMPINAN"
+    val hasBinaan: Boolean = false
+) {
+    fun displayLabel(): String {
+        val roleTag = if (roleCode == UserRole.PIMPINAN.code) "Pimpinan" else "Ustaz"
+        val binaanTag = if (hasBinaan) "" else " • Tanpa Binaan"
+        return "$nama ($roleTag$binaanTag)"
+    }
+}
 
 data class ChildKirimanAllocation(
     val santri: Santri,
@@ -100,6 +123,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _workspaceConfig = MutableStateFlow(CloudWorkspaceConfig())
     val workspaceConfig: StateFlow<CloudWorkspaceConfig> = _workspaceConfig.asStateFlow()
+
+    private val _pesantrenConfig = MutableStateFlow(CloudPesantrenConfig())
+    val pesantrenConfig: StateFlow<CloudPesantrenConfig> = _pesantrenConfig.asStateFlow()
 
     private val _isSyncingWorkspace = MutableStateFlow(false)
     val isSyncingWorkspace: StateFlow<Boolean> = _isSyncingWorkspace.asStateFlow()
@@ -181,6 +207,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val alumniList: StateFlow<List<Alumni>> = repo.alumni.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val jamaahList: StateFlow<List<Jamaah>> = repo.jamaah.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val penilaianList: StateFlow<List<PenilaianSantri>> = repo.penilaianSantri.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val jadwalMengajiList: StateFlow<List<JadwalMengaji>> = repo.jadwalMengaji.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val santriKitabMapList: StateFlow<List<SantriKitabMap>> = repo.santriKitabMap.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val registeredPimpinanList: StateFlow<List<CloudUserProfile>> = _cloudUsers
+        .map { list ->
+            list.filter {
+                it.roleCode == UserRole.PIMPINAN.code &&
+                    it.status == AccountStatus.APPROVED &&
+                    it.fullName.isNotBlank()
+            }.sortedBy { it.fullName.lowercase() }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val pimpinanSignerOptions: StateFlow<List<String>> = combine(
+        registeredPimpinanList,
+        _pesantrenConfig,
+        users
+    ) { cloudPimpinan, cfg, localUsers ->
+        buildList {
+            if (cfg.primaryPimpinanName.isNotBlank()) add(cfg.primaryPimpinanName.trim())
+            cloudPimpinan.forEach { add(it.fullName.trim()) }
+            localUsers.filter { it.roleCode == UserRole.PIMPINAN.code && it.isActive && it.fullName.isNotBlank() }
+                .forEach { add(it.fullName.trim()) }
+        }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val primaryPimpinanName: StateFlow<String> = combine(
+        _pesantrenConfig,
+        pimpinanSignerOptions
+    ) { cfg, options ->
+        cfg.primaryPimpinanName.trim().ifBlank { options.firstOrNull().orEmpty() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
     // Offline demo init disabled when cloud auth gate is active; session attached via attachCloudSession.
     init {
@@ -648,6 +706,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             titleFn = { "Materi Kajian Baru: ${it.title}" },
                             bodyFn = { "Diperbarui pada ${it.dateIso} • Progres ${it.status}" }
                         )
+                    }
+            }
+
+            // 5b. Shared Pesantren Config (Primary Pimpinan Signer for PDF Kwitansi & Raport)
+            launch {
+                cloudRepo.observePesantrenConfig()
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                    }
+                    .collect { cfg ->
+                        if (cfg != null) _pesantrenConfig.value = cfg
+                    }
+            }
+
+            // 5c. Jadwal Mengaji (multi-kitab & multi-waktu per Ustaz/Pimpinan)
+            launch {
+                cloudRepo.observeOperationalCollection(uid, CloudCollections.JADWAL_MENGAJI)
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                    }
+                    .collect { records ->
+                        hydrator.syncJadwalMengaji(records, santriList.value)
+                    }
+            }
+
+            // 5d. Per-Santri Kitab <-> Pengajar Overrides
+            launch {
+                cloudRepo.observeOperationalCollection(uid, CloudCollections.SANTRI_KITAB_MAP)
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                    }
+                    .collect { records ->
+                        hydrator.syncSantriKitabMap(records, santriList.value)
                     }
             }
 
@@ -1214,6 +1308,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Combine active Ustaz + registered Pimpinan (binaan optional!) for schedule/override selectors
+    fun availableTeachers(allUstaz: List<Ustaz>, allSantri: List<Santri>): List<TeacherOption> {
+        val result = mutableListOf<TeacherOption>()
+        allUstaz.filter { it.isActive }.forEach { u ->
+            val hasBinaan = allSantri.any {
+                it.ustazPengampuId == u.id || it.ustazPengampuNama.equals(u.namaLengkap, ignoreCase = true)
+            }
+            result.add(
+                TeacherOption(
+                    id = "ust_${u.id}",
+                    nama = u.namaLengkap.trim(),
+                    roleCode = UserRole.USTAZ.code,
+                    hasBinaan = hasBinaan
+                )
+            )
+        }
+        val cloudPimpinan = registeredPimpinanList.value
+        val localPimpinan = users.value.filter { it.roleCode == UserRole.PIMPINAN.code && it.isActive }
+        val pimpinanNames = buildList {
+            cloudPimpinan.forEach { add(it.uid to it.fullName.trim()) }
+            localPimpinan.forEach { add("loc_${it.id}" to it.fullName.trim()) }
+        }.filter { it.second.isNotBlank() }.distinctBy { it.second.lowercase() }
+
+        pimpinanNames.forEach { (pid, pName) ->
+            if (result.none { it.nama.equals(pName, ignoreCase = true) }) {
+                val hasBinaan = allSantri.any { it.ustazPengampuNama.equals(pName, ignoreCase = true) }
+                result.add(
+                    TeacherOption(
+                        id = pid,
+                        nama = pName,
+                        roleCode = UserRole.PIMPINAN.code,
+                        hasBinaan = hasBinaan
+                    )
+                )
+            }
+        }
+        return result.sortedWith(compareBy<TeacherOption> { if (it.roleCode == UserRole.PIMPINAN.code) 0 else 1 }.thenBy { it.nama.lowercase() })
+    }
+
     // Returns Santri visible & manageable by current user role
     fun santriForCurrentRole(allSantri: List<Santri>, allUstaz: List<Ustaz>): List<Santri> {
         val role = currentRole.value
@@ -1225,14 +1358,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             UserRole.USTAZ -> {
                 val uProfile = currentUstazProfile(allUstaz)
                 val uName = _currentUser.value?.linkedUstazName?.ifBlank { _currentUser.value?.fullName.orEmpty() }.orEmpty()
+                val scheduledNis = jadwalMengajiList.value
+                    .filter { it.isActive && uName.isNotBlank() && it.pengajarNama.equals(uName, ignoreCase = true) }
+                    .flatMap { it.santriNisList() }
+                    .map { it.lowercase() }
+                    .toSet()
+                val mappedNis = santriKitabMapList.value
+                    .filter { uName.isNotBlank() && it.pengajarNama.equals(uName, ignoreCase = true) }
+                    .map { it.santriNis.lowercase() }
+                    .toSet()
                 allSantri.filter { s ->
                     (uProfile != null && (s.ustazPengampuId == uProfile.id || s.kelompokKajian.equals(uProfile.kelompokKajian, ignoreCase = true))) ||
-                        (uName.isNotBlank() && s.ustazPengampuNama.equals(uName, ignoreCase = true))
+                        (uName.isNotBlank() && s.ustazPengampuNama.equals(uName, ignoreCase = true)) ||
+                        s.nis.lowercase() in scheduledNis ||
+                        s.nis.lowercase() in mappedNis
                 }
             }
             UserRole.ALUMNI, UserRole.JAMAAH -> emptyList()
-            else -> allSantri
+            else -> allSantri // PIMPINAN, ADMIN, SUPER_ADMIN see all (Pimpinan binaan optional!)
         }
+    }
+
+    fun setPrimaryPimpinan(profile: CloudUserProfile) = runAction { actor ->
+        require(RoleAccess.canManageUsers(UserRole.fromCode(actor.roleCode))) {
+            "Hanya Admin atau Super Admin yang dapat menetapkan Pimpinan Utama."
+        }
+        cloudRepo.savePesantrenConfig(profile.uid, profile.fullName)
+            .map {
+                _pesantrenConfig.value = CloudPesantrenConfig(
+                    primaryPimpinanUid = profile.uid,
+                    primaryPimpinanName = profile.fullName,
+                    updatedBy = actor.fullName
+                )
+                "${profile.fullName} ditetapkan sebagai Pimpinan Utama penanda tangan PDF."
+            }
+    }
+
+    fun setPrimaryPimpinanByName(name: String, uid: String = "") = runAction { actor ->
+        require(RoleAccess.canManageUsers(UserRole.fromCode(actor.roleCode))) {
+            "Hanya Admin atau Super Admin yang dapat menetapkan Pimpinan Utama."
+        }
+        cloudRepo.savePesantrenConfig(uid, name)
+            .map {
+                _pesantrenConfig.value = CloudPesantrenConfig(
+                    primaryPimpinanUid = uid,
+                    primaryPimpinanName = name,
+                    updatedBy = actor.fullName
+                )
+                "$name ditetapkan sebagai Pimpinan Utama penanda tangan PDF."
+            }
+    }
+
+    fun saveJadwalMengaji(item: JadwalMengaji) = runAction { actor ->
+        val normalized = item.copy(
+            scheduleKey = item.scheduleKey.ifBlank {
+                sanitizeFirestoreId("jdw_${item.pengajarNama.take(20)}_${item.judulJadwal.take(30)}")
+            },
+            updatedAtIso = Formatters.todayIso()
+        )
+        repo.saveJadwalMengaji(actor, normalized).onSuccess {
+            val cp = _cloudProfile.value
+            if (cp != null) {
+                viewModelScope.launch {
+                    cloudRepo.upsertOperationalRecord(
+                        CloudCollections.JADWAL_MENGAJI,
+                        CloudPayloadMapper.toRecord(normalized, cp.uid, actor.fullName)
+                    )
+                }
+            }
+        }.map { "Jadwal mengaji '${normalized.judulJadwal}' disimpan." }
+    }
+
+    fun deleteJadwalMengaji(item: JadwalMengaji) = runAction { actor ->
+        repo.deleteJadwalMengaji(actor, item).onSuccess {
+            viewModelScope.launch {
+                cloudRepo.deleteOperationalRecord(
+                    CloudCollections.JADWAL_MENGAJI,
+                    CloudPayloadMapper.jadwalKey(item)
+                )
+            }
+        }.map { "Jadwal mengaji '${item.judulJadwal}' dihapus." }
+    }
+
+    fun saveSantriKitabOverride(item: SantriKitabMap) = runAction { actor ->
+        val normalized = item.copy(updatedAtIso = Formatters.todayIso(), isOverride = true)
+        repo.saveSantriKitabMap(actor, normalized).onSuccess {
+            val cp = _cloudProfile.value
+            if (cp != null) {
+                viewModelScope.launch {
+                    cloudRepo.upsertOperationalRecord(
+                        CloudCollections.SANTRI_KITAB_MAP,
+                        CloudPayloadMapper.toRecord(normalized, cp.uid, actor.fullName)
+                    )
+                }
+            }
+        }.map { "Pemetaan ${item.kitabNama} → ${item.pengajarNama} disimpan untuk ${item.santriNama}." }
+    }
+
+    fun deleteSantriKitabOverride(item: SantriKitabMap) = runAction { actor ->
+        repo.deleteSantriKitabMap(actor, item).onSuccess {
+            viewModelScope.launch {
+                cloudRepo.deleteOperationalRecord(
+                    CloudCollections.SANTRI_KITAB_MAP,
+                    CloudPayloadMapper.santriKitabMapKey(item)
+                )
+            }
+        }.map { "Pemetaan ${item.kitabNama} dihapus." }
     }
 
     // Actions — Education
@@ -1277,24 +1508,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.map { "Status ustaz diperbarui." }
     }
 
-    fun recordAbsensi(santri: Santri, tanggal: String, sesi: String, status: String, catatan: String) = runAction { actor ->
+    fun recordAbsensi(
+        santri: Santri,
+        tanggal: String,
+        sesi: String,
+        status: String,
+        catatan: String,
+        jadwalId: Int = 0,
+        kitabId: Int = 0,
+        kitabNama: String = "",
+        pengajarNama: String = ""
+    ) = runAction { actor ->
+        val resolvedPengajar = pengajarNama.ifBlank { actor.fullName }
         repo.recordAbsensi(
             actor,
             Absensi(
                 santriId = santri.id, santriNama = santri.namaLengkap, nis = santri.nis,
                 kelas = santri.kelas, kelompokKajian = santri.kelompokKajian,
-                tanggal = tanggal, sesi = sesi, status = status, keterangan = catatan, pencatat = actor.fullName
+                tanggal = tanggal, sesi = sesi, status = status, keterangan = catatan,
+                pencatat = actor.fullName,
+                jadwalId = jadwalId, kitabId = kitabId, kitabNama = kitabNama,
+                pengajarNama = resolvedPengajar
             )
         ).onSuccess {
-            val docKey = sanitizeFirestoreId("abs_${tanggal}_${sesi}_${santri.nis}")
-            val details = listOf(
-                "Santri" to "${santri.namaLengkap} (${santri.nis})",
-                "Kelas / Kajian" to "${santri.kelas} • ${santri.kelompokKajian}",
-                "Tanggal / Sesi" to "$tanggal • $sesi",
-                "Status" to status,
-                "Catatan" to catatan.ifBlank { "-" },
-                "Pencatat" to actor.fullName
-            )
+            val docKey = sanitizeFirestoreId("abs_${tanggal}_${sesi}_${kitabId}_${jadwalId}_${santri.nis}")
+            val details = buildList {
+                add("Santri" to "${santri.namaLengkap} (${santri.nis})")
+                add("Kelas / Kajian" to "${santri.kelas} • ${santri.kelompokKajian}")
+                add("Tanggal / Sesi" to "$tanggal • $sesi")
+                if (kitabNama.isNotBlank()) add("Kitab" to kitabNama)
+                add("Pengajar" to resolvedPengajar)
+                add("Status" to status)
+                add("Catatan" to catatan.ifBlank { "-" })
+                add("Pencatat" to actor.fullName)
+            }
             pushOperationalAndDispatch(
                 collection = CloudCollections.ABSENSI,
                 docKey = docKey,
@@ -1309,11 +1556,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 row = listOf(docKey, tanggal, sesi, santri.nis, santri.namaLengkap, santri.kelas, status, catatan, actor.fullName),
                 emailCategory = "WALI",
                 waliNisForEmail = santri.nis,
-                ustazEmailCopy = actor.email.takeIf { actor.roleCode == UserRole.USTAZ.code },
+                ustazEmailCopy = actor.email.takeIf { actor.roleCode == UserRole.USTAZ.code || actor.roleCode == UserRole.PIMPINAN.code },
                 subject = "Absensi $status: ${santri.namaLengkap} ($sesi)",
                 details = details
             )
         }.map { "Absensi ${santri.namaLengkap} tercatat ($status)." }
+    }
+
+    fun recordAbsensiBatch(
+        jadwal: JadwalMengaji,
+        tanggal: String,
+        sesi: String,
+        kitabId: Int,
+        kitabNama: String,
+        entries: List<Triple<Santri, String, String>> // Santri, status, catatan
+    ) = runAction { actor ->
+        val items = entries.map { (santri, status, catatan) ->
+            Absensi(
+                santriId = santri.id,
+                santriNama = santri.namaLengkap,
+                nis = santri.nis,
+                kelas = santri.kelas,
+                kelompokKajian = jadwal.kelompokKajian.ifBlank { santri.kelompokKajian },
+                tanggal = tanggal,
+                sesi = sesi,
+                status = status,
+                keterangan = catatan,
+                pencatat = actor.fullName,
+                jadwalId = jadwal.id,
+                kitabId = kitabId,
+                kitabNama = kitabNama,
+                pengajarNama = jadwal.pengajarNama
+            )
+        }
+        repo.recordAbsensiBatch(actor, items).onSuccess {
+            items.forEach { abs ->
+                val docKey = sanitizeFirestoreId("abs_${tanggal}_${sesi}_${kitabId}_${jadwal.id}_${abs.nis}")
+                pushOperationalAndDispatch(
+                    collection = CloudCollections.ABSENSI,
+                    docKey = docKey,
+                    santriNis = abs.nis,
+                    title = "Absensi ${abs.santriNama}",
+                    status = abs.status,
+                    category = sesi,
+                    dateIso = tanggal,
+                    tabName = "Absensi",
+                    keyField = "Kunci",
+                    headers = WorkspaceDirectoryMapper.absensiHeaders,
+                    row = listOf(docKey, tanggal, sesi, abs.nis, abs.santriNama, abs.kelas, abs.status, abs.keterangan, actor.fullName),
+                    emailCategory = "WALI",
+                    waliNisForEmail = abs.nis,
+                    subject = "Absensi ${abs.status}: ${abs.santriNama} ($sesi${if (kitabNama.isNotBlank()) " • $kitabNama" else ""})",
+                    details = listOf(
+                        "Santri" to "${abs.santriNama} (${abs.nis})",
+                        "Jadwal" to jadwal.judulJadwal,
+                        "Kitab" to kitabNama.ifBlank { "-" },
+                        "Pengajar" to jadwal.pengajarNama,
+                        "Status" to abs.status,
+                        "Catatan" to abs.keterangan.ifBlank { "-" }
+                    )
+                )
+            }
+        }.map { count -> "Absensi jadwal '${jadwal.judulJadwal}' tersimpan untuk $count santri." }
     }
 
     fun addPerizinan(santri: Santri, tglKeluar: String, jamKeluar: String, tglKembali: String, jamKembali: String, alasan: String, pj: String) = runAction { actor ->
@@ -1765,6 +2069,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             .map { trxNo ->
+                val rows = buildList {
+                    if (bill.komponenBulanan > 0L) add(ReceiptTableRow("Biaya Bulanan", bill.bulanPeriode, bill.komponenBulanan))
+                    if (bill.komponenUangMakan > 0L) add(ReceiptTableRow("Uang Makan", bill.bulanPeriode, bill.komponenUangMakan))
+                    if (bill.komponenUangJajan > 0L) add(ReceiptTableRow("Uang Jajan", bill.bulanPeriode, bill.komponenUangJajan))
+                    if (isEmpty()) add(ReceiptTableRow(bill.judulTagihan, "Periode ${bill.bulanPeriode}", amount))
+                    else if (amount != (bill.komponenBulanan + bill.komponenUangMakan + bill.komponenUangJajan)) {
+                        add(ReceiptTableRow("Pembayaran Tercatat", "Total Tagihan ${Formatters.formatRupiah(bill.nominal)}", amount))
+                    }
+                }
                 showReceipt(
                     ReceiptPreviewData(
                         title = "Kuitansi Pembayaran Santri",
@@ -1774,7 +2087,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         nominal = amount,
                         tujuan = bill.judulTagihan,
                         metode = metode,
-                        petugas = actor.fullName
+                        petugas = actor.fullName,
+                        tableRows = rows,
+                        statusLabel = if (bill.terbayar + amount >= bill.nominal) "Lunas" else "Pembayaran Sebagian",
+                        pimpinanSignerName = primaryPimpinanName.value
                     )
                 )
                 "Pembayaran berhasil • Kuitansi $trxNo."
@@ -1801,7 +2117,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     tujuan = "$jenis (Dana Terpisah Zakat)",
                     metode = metode,
                     petugas = actor.fullName,
-                    note = catatan
+                    note = catatan,
+                    tableRows = listOf(
+                        ReceiptTableRow(kategoriUtama, "$jenis ($bentuk) • Periode ${today.take(4)}", nominal)
+                    ),
+                    statusLabel = "Diterima",
+                    pihakLabel = "Nama Muzaki",
+                    pimpinanSignerName = primaryPimpinanName.value
                 )
             )
             "Zakat diterima dari $nama."
@@ -1844,7 +2166,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     nominal = nominal,
                     tujuan = "$kategori — $peruntukan",
                     metode = metode,
-                    petugas = actor.fullName
+                    petugas = actor.fullName,
+                    tableRows = listOf(
+                        ReceiptTableRow(kategori, peruntukan, nominal)
+                    ),
+                    statusLabel = "Diterima",
+                    pihakLabel = "Nama Donatur",
+                    pimpinanSignerName = primaryPimpinanName.value
                 )
             )
             "Shodaqoh tercatat (Dana Terpisah)."
@@ -1889,7 +2217,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     tujuan = "${project.namaProgram} — $peruntukan",
                     metode = metode,
                     petugas = actor.fullName,
-                    note = "Dana terikat khusus program ${project.namaProgram}"
+                    note = "Dana terikat khusus program ${project.namaProgram}",
+                    tableRows = listOf(
+                        ReceiptTableRow(project.namaProgram, "$peruntukan ($jenisDonatur)", nominal)
+                    ),
+                    statusLabel = "Diterima",
+                    pihakLabel = "Nama Donatur",
+                    pimpinanSignerName = primaryPimpinanName.value
                 )
             )
             "Donasi pembangunan tercatat."

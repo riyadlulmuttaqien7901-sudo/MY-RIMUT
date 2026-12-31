@@ -10,6 +10,8 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.example.data.raport.RaportSemesterSummary
+import com.example.ui.viewmodel.ReceiptPreviewData
+import com.example.ui.viewmodel.ReceiptTableRow
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -62,7 +64,8 @@ object ExportHelper {
         reportTitle: String,
         periodLabel: String,
         officerName: String,
-        rows: List<Pair<String, String>>
+        rows: List<Pair<String, String>>,
+        pimpinanName: String = ""
     ): Boolean {
         return try {
             val document = PdfDocument()
@@ -104,10 +107,11 @@ object ExportHelper {
 
             // Signature area
             val sigY = (y + 52f).coerceAtLeast(660f)
+            val signerDisplay = pimpinanName.trim().ifBlank { "................................" }
             canvas.drawText("Bendahara / Petugas,", 60f, sigY, mutedPaint)
             canvas.drawText("Mengetahui, Pimpinan Pesantren,", 360f, sigY, mutedPaint)
             canvas.drawText("( $officerName )", 60f, sigY + 62f, boldBody)
-            canvas.drawText("( KH. M. Zainuddin )", 360f, sigY + 62f, boldBody)
+            canvas.drawText("( $signerDisplay )", 360f, sigY + 62f, boldBody)
 
             document.finishPage(page)
             context.contentResolver.openOutputStream(uri)?.use { out: OutputStream ->
@@ -139,7 +143,8 @@ object ExportHelper {
         hafalanRows: List<Pair<String, String>>,
         pembinaanNotes: List<String>,
         keuanganRows: List<Pair<String, String>>,
-        ttl: String = ""
+        ttl: String = "",
+        pimpinanName: String = ""
     ): Boolean {
         return try {
             val document = PdfDocument()
@@ -257,10 +262,11 @@ object ExportHelper {
 
             ensureSpace(95f)
             val sigY = (y + 28f).coerceAtLeast(685f).coerceAtMost(730f)
+            val signerDisplay = pimpinanName.trim().ifBlank { "................................" }
             canvas.drawText("Ustaz Pembimbing,", 60f, sigY, mutedPaint)
             canvas.drawText("Mengetahui, Pimpinan Pesantren,", 360f, sigY, mutedPaint)
             canvas.drawText("( ${ustazName.ifBlank { "........................." }} )", 60f, sigY + 52f, boldBody)
-            canvas.drawText("( KH. M. Zainuddin )", 360f, sigY + 52f, boldBody)
+            canvas.drawText("( $signerDisplay )", 360f, sigY + 52f, boldBody)
 
             document.finishPage(page)
             context.contentResolver.openOutputStream(uri)?.use { out: OutputStream ->
@@ -338,11 +344,12 @@ object ExportHelper {
         summary: RaportSemesterSummary,
         absensiSummary: String,
         pembinaanNotes: List<String> = emptyList(),
-        onlyStudied: Boolean = false
+        onlyStudied: Boolean = false,
+        pimpinanName: String = ""
     ): Boolean {
         return try {
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                renderRaportSemesterPdf(out, summary, absensiSummary, pembinaanNotes, onlyStudied)
+                renderRaportSemesterPdf(out, summary, absensiSummary, pembinaanNotes, onlyStudied, pimpinanName)
             } ?: false
         } catch (_: Exception) {
             false
@@ -358,7 +365,8 @@ object ExportHelper {
         summary: RaportSemesterSummary,
         absensiSummary: String,
         pembinaanNotes: List<String> = emptyList(),
-        onlyStudied: Boolean = false
+        onlyStudied: Boolean = false,
+        pimpinanName: String = ""
     ): Boolean {
         return try {
             val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
@@ -369,7 +377,7 @@ object ExportHelper {
             val safeTa = summary.tahunAjaran.replace("/", "-")
             val pdfFile = File(reportsDir, "Raport_${safeName}_${summary.semester}_${safeTa}.pdf")
             FileOutputStream(pdfFile).use { out ->
-                val ok = renderRaportSemesterPdf(out, summary, absensiSummary, pembinaanNotes, onlyStudied)
+                val ok = renderRaportSemesterPdf(out, summary, absensiSummary, pembinaanNotes, onlyStudied, pimpinanName)
                 if (!ok) return false
             }
             val uri = FileProvider.getUriForFile(
@@ -399,12 +407,33 @@ object ExportHelper {
         }
     }
 
+    private fun wrapTextLines(text: String, paint: Paint, maxWidth: Float, maxLines: Int = 4): List<String> {
+        val clean = text.trim()
+        if (clean.isEmpty()) return listOf("-")
+        val words = clean.split(Regex("\\s+"))
+        val lines = mutableListOf<String>()
+        var current = ""
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                current = candidate
+            } else {
+                if (current.isNotEmpty()) lines.add(current)
+                current = word
+                if (lines.size >= maxLines - 1) break
+            }
+        }
+        if (current.isNotEmpty() && lines.size < maxLines) lines.add(current)
+        return lines.ifEmpty { listOf("-") }
+    }
+
     private fun renderRaportSemesterPdf(
         outputStream: OutputStream,
         summary: RaportSemesterSummary,
         absensiSummary: String,
         pembinaanNotes: List<String>,
-        onlyStudied: Boolean
+        onlyStudied: Boolean,
+        pimpinanName: String = ""
     ): Boolean {
         return try {
             val document = PdfDocument()
@@ -534,7 +563,11 @@ object ExportHelper {
                 y += rowH
             } else {
                 rows.forEachIndexed { idx, row ->
-                    val rowH = 21f
+                    val kitabText = row.kitabNames.joinToString(", ").ifBlank { "-" }
+                    val kitabLines = wrapTextLines(kitabText, bodyPaint, (colX[3] - colX[2]) - 10f, maxLines = 3)
+                    val fanLines = wrapTextLines(row.fanIlmu, boldBody, (colX[2] - colX[1]) - 10f, maxLines = 2)
+                    val maxLineCount = maxOf(kitabLines.size, fanLines.size, 1)
+                    val rowH = 10f + (maxLineCount * 11f)
                     ensureSpace(rowH + 6f)
                     if (idx % 2 == 1) {
                         canvas.drawRect(left, y, right, y + rowH, zebraBg)
@@ -544,15 +577,19 @@ object ExportHelper {
                         sumScores += row.averageScore
                         countScores++
                     }
-                    val kitabText = row.kitabNames.joinToString(", ").ifBlank { "-" }
                     val noteText = when {
                         row.assessmentCount > 0 -> "${row.assessmentCount} penilaian"
                         row.isStudied -> "Sedang dikaji"
                         else -> "Belum dinilai"
                     }
                     canvas.drawText("${idx + 1}", colX[0] + 8f, y + 13.5f, bodyPaint)
-                    canvas.drawText(row.fanIlmu.take(24), colX[1] + 5f, y + 13.5f, boldBody)
-                    canvas.drawText(kitabText.take(28), colX[2] + 5f, y + 13.5f, bodyPaint)
+                    fanLines.forEachIndexed { li, line ->
+                        canvas.drawText(line, colX[1] + 5f, y + 13.5f + (li * 10.5f), boldBody)
+                    }
+                    // Kitab Rujukan column strictly displays kitab names ONLY (no Ustaz names per user request)
+                    kitabLines.forEachIndexed { li, line ->
+                        canvas.drawText(line, colX[2] + 5f, y + 13.5f + (li * 10.5f), bodyPaint)
+                    }
                     canvas.drawText(nilaiText, colX[3] + 12f, y + 13.5f, boldBody)
                     canvas.drawText(row.predikat.take(16), colX[4] + 5f, y + 13.5f, bodyPaint)
                     canvas.drawText(noteText.take(18), colX[5] + 5f, y + 13.5f, mutedPaint)
@@ -644,10 +681,252 @@ object ExportHelper {
             // Signature block
             ensureSpace(88f)
             val sigY = (y + 22f).coerceAtLeast(705f).coerceAtMost(745f)
+            val signerDisplay = pimpinanName.trim().ifBlank { "................................" }
             canvas.drawText("Wali Kelas / Ustaz Pembimbing,", left + 16f, sigY, mutedPaint)
             canvas.drawText("Mengetahui, Pimpinan Pesantren,", right - 185f, sigY, mutedPaint)
             canvas.drawText("( ${santri.ustazPengampuNama.ifBlank { ".........................." }} )", left + 16f, sigY + 48f, boldBody)
-            canvas.drawText("( KH. M. Zainuddin )", right - 185f, sigY + 48f, boldBody)
+            canvas.drawText("( $signerDisplay )", right - 185f, sigY + 48f, boldBody)
+
+            document.finishPage(page)
+            document.writeTo(outputStream)
+            document.close()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Writes an official A4 PDF Kwitansi / Bukti Transaksi with bordered itemized table,
+     * terbilang, status badge, Petugas signature, and registered Pimpinan signature.
+     */
+    fun writeKuitansiPdf(
+        context: Context,
+        uri: Uri,
+        data: ReceiptPreviewData,
+        pimpinanName: String = ""
+    ): Boolean {
+        return try {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                renderKuitansiPdf(out, data, pimpinanName)
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Renders an official PDF Kwitansi to cache/reports and opens the Android share sheet
+     * using FileProvider.
+     */
+    fun shareKuitansiPdf(
+        context: Context,
+        data: ReceiptPreviewData,
+        pimpinanName: String = ""
+    ): Boolean {
+        return try {
+            val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
+            val safeNo = data.nomorKuitansi.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Kwitansi" }
+            val pdfFile = File(reportsDir, "Kwitansi_$safeNo.pdf")
+            FileOutputStream(pdfFile).use { out ->
+                val ok = renderKuitansiPdf(out, data, pimpinanName)
+                if (!ok) return false
+            }
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "${data.title} - ${data.nomorKuitansi}")
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Berikut terlampir PDF ${data.title} (${data.nomorKuitansi}) sebesar ${Formatters.formatRupiah(data.nominal)} dari Pondok Pesantren Riyadlul Muttaqien."
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Bagikan PDF Kwitansi").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            Toast.makeText(context, "Gagal membagikan PDF kwitansi.", Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
+
+    private fun renderKuitansiPdf(
+        outputStream: OutputStream,
+        data: ReceiptPreviewData,
+        pimpinanName: String
+    ): Boolean {
+        return try {
+            val document = PdfDocument()
+            val pageW = 595f
+            val left = 36f
+            val right = 559f
+            val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+            val canvas = page.canvas
+
+            val headerBg = Paint().apply { color = Color.parseColor("#0B4F3A") }
+            val goldLine = Paint().apply { color = Color.parseColor("#D4AF37"); strokeWidth = 3f }
+            val sectionBg = Paint().apply { color = Color.parseColor("#E6F4EE") }
+            val tableHeaderBg = Paint().apply { color = Color.parseColor("#0E6248") }
+            val zebraBg = Paint().apply { color = Color.parseColor("#F4F8F5") }
+            val summaryBg = Paint().apply { color = Color.parseColor("#FFF8E1") }
+            val statusBg = Paint().apply { color = Color.parseColor("#D7F0E5") }
+            val borderPaint = Paint().apply {
+                color = Color.parseColor("#C7D1CB")
+                style = Paint.Style.STROKE
+                strokeWidth = 0.8f
+            }
+            val outerBorder = Paint().apply {
+                color = Color.parseColor("#0B4F3A")
+                style = Paint.Style.STROKE
+                strokeWidth = 1.2f
+            }
+
+            val whiteTitle = Paint().apply { color = Color.WHITE; textSize = 15.5f; isFakeBoldText = true; isAntiAlias = true }
+            val whiteSub = Paint().apply { color = Color.parseColor("#E6F4EE"); textSize = 9.5f; isAntiAlias = true }
+            val whiteHeader = Paint().apply { color = Color.WHITE; textSize = 9.2f; isFakeBoldText = true; isAntiAlias = true }
+            val titleDark = Paint().apply { color = Color.parseColor("#0B4F3A"); textSize = 14f; isFakeBoldText = true; isAntiAlias = true }
+            val bodyPaint = Paint().apply { color = Color.parseColor("#16211C"); textSize = 9.4f; isAntiAlias = true }
+            val boldBody = Paint().apply { color = Color.parseColor("#16211C"); textSize = 9.4f; isFakeBoldText = true; isAntiAlias = true }
+            val mutedPaint = Paint().apply { color = Color.parseColor("#53635B"); textSize = 8.6f; isAntiAlias = true }
+            val greenBold = Paint().apply { color = Color.parseColor("#0B4F3A"); textSize = 10f; isFakeBoldText = true; isAntiAlias = true }
+
+            // Header Kop Lembaga
+            canvas.drawRect(0f, 0f, pageW, 88f, headerBg)
+            canvas.drawLine(0f, 88f, pageW, 88f, goldLine)
+            canvas.drawText("PONDOK PESANTREN RIYADLUL MUTTAQIEN", left, 34f, whiteTitle)
+            canvas.drawText("BUKTI TRANSAKSI / KWITANSI RESMI • MY RIMUT", left, 52f, whiteSub)
+            canvas.drawText("Dicetak: ${Formatters.nowTimestampLabel()}   |   No. Dokumen: ${data.nomorKuitansi}", left, 70f, whiteSub)
+
+            var y = 114f
+            canvas.drawText(data.title.uppercase(), left, y, titleDark)
+            val statusText = data.statusLabel.ifBlank { "Terverifikasi" }
+            val statusW = boldBody.measureText(statusText) + 20f
+            canvas.drawRoundRect(right - statusW, y - 14f, right, y + 6f, 6f, 6f, statusBg)
+            canvas.drawText(statusText, right - statusW + 10f, y - 1f, greenBold)
+
+            y += 16f
+            canvas.drawLine(left, y, right, y, goldLine)
+            y += 16f
+
+            // Metadata box
+            val metaBoxTop = y
+            val metaRows = listOf(
+                "Nomor Kwitansi" to data.nomorKuitansi,
+                "Tanggal Transaksi" to data.tanggal,
+                data.pihakLabel.ifBlank { "Diterima Dari" } to data.namaPihak,
+                "Tujuan / Peruntukan" to data.tujuan,
+                "Metode Pembayaran" to data.metode,
+                "Petugas Pencatat" to data.petugas
+            )
+            val metaH = metaRows.size * 17f + 16f
+            canvas.drawRect(left, metaBoxTop, right, metaBoxTop + metaH, zebraBg)
+            canvas.drawRect(left, metaBoxTop, right, metaBoxTop + metaH, borderPaint)
+            var my = metaBoxTop + 17f
+            metaRows.forEach { (k, v) ->
+                canvas.drawText(k, left + 12f, my, boldBody)
+                val valLines = wrapTextLines(": $v", bodyPaint, (right - left) - 165f, maxLines = 1)
+                canvas.drawText(valLines.first(), left + 150f, my, bodyPaint)
+                my += 17f
+            }
+            y = metaBoxTop + metaH + 18f
+
+            // Section Title for Table
+            canvas.drawRect(left, y, right, y + 20f, sectionBg)
+            canvas.drawText("RINCIAN TRANSAKSI", left + 10f, y + 14f, greenBold)
+            y += 26f
+
+            // Bordered Itemized Table
+            val colX = floatArrayOf(left, left + 34f, left + 224f, left + 408f, right)
+            val headers = listOf("No", "Uraian / Item", "Keterangan", "Jumlah (Rp)")
+            val hH = 24f
+            canvas.drawRect(left, y, right, y + hH, tableHeaderBg)
+            headers.forEachIndexed { i, h ->
+                canvas.drawText(h, colX[i] + 7f, y + 15.5f, whiteHeader)
+            }
+            colX.forEach { cx -> canvas.drawLine(cx, y, cx, y + hH, borderPaint) }
+            canvas.drawRect(left, y, right, y + hH, borderPaint)
+            y += hH
+
+            val items = data.tableRows.ifEmpty {
+                listOf(ReceiptTableRow(item = data.title, keterangan = data.tujuan, jumlah = data.nominal))
+            }
+            items.forEachIndexed { idx, row ->
+                val itemLines = wrapTextLines(row.item, boldBody, (colX[2] - colX[1]) - 14f, maxLines = 3)
+                val ketLines = wrapTextLines(row.keterangan.ifBlank { "-" }, bodyPaint, (colX[3] - colX[2]) - 14f, maxLines = 3)
+                val lineCount = maxOf(itemLines.size, ketLines.size, 1)
+                val rowH = 12f + (lineCount * 12.5f)
+                if (idx % 2 == 1) canvas.drawRect(left, y, right, y + rowH, zebraBg)
+                canvas.drawText("${idx + 1}", colX[0] + 10f, y + 15f, bodyPaint)
+                itemLines.forEachIndexed { li, l -> canvas.drawText(l, colX[1] + 7f, y + 15f + (li * 12f), boldBody) }
+                ketLines.forEachIndexed { li, l -> canvas.drawText(l, colX[2] + 7f, y + 15f + (li * 12f), bodyPaint) }
+                val amountText = row.jumlah?.let { Formatters.formatRupiah(it) } ?: "-"
+                val amountW = boldBody.measureText(amountText)
+                canvas.drawText(amountText, colX[4] - amountW - 8f, y + 15f, boldBody)
+                colX.forEach { cx -> canvas.drawLine(cx, y, cx, y + rowH, borderPaint) }
+                canvas.drawRect(left, y, right, y + rowH, borderPaint)
+                y += rowH
+            }
+
+            // Total Row
+            val totH = 26f
+            canvas.drawRect(left, y, right, y + totH, summaryBg)
+            canvas.drawRect(left, y, right, y + totH, borderPaint)
+            canvas.drawText("TOTAL NOMINAL", colX[1] + 7f, y + 16.5f, greenBold)
+            val totalFormatted = Formatters.formatRupiah(data.nominal)
+            val totalW = greenBold.measureText(totalFormatted)
+            canvas.drawText(totalFormatted, colX[4] - totalW - 8f, y + 16.5f, greenBold)
+            colX.forEach { cx -> canvas.drawLine(cx, y, cx, y + totH, borderPaint) }
+            y += totH + 14f
+
+            // Terbilang Box
+            val terbilang = "Terbilang: ${Formatters.terbilang(data.nominal)}"
+            val terbLines = wrapTextLines(terbilang, boldBody, (right - left) - 24f, maxLines = 2)
+            val terbH = 14f + (terbLines.size * 13f)
+            canvas.drawRect(left, y, right, y + terbH, zebraBg)
+            canvas.drawRect(left, y, right, y + terbH, borderPaint)
+            terbLines.forEachIndexed { li, l ->
+                canvas.drawText(l, left + 12f, y + 16f + (li * 12.5f), boldBody)
+            }
+            y += terbH + 12f
+
+            if (data.note.isNotBlank()) {
+                val noteLines = wrapTextLines("Catatan: ${data.note}", mutedPaint, (right - left) - 12f, maxLines = 3)
+                noteLines.forEach { l ->
+                    canvas.drawText(l, left + 4f, y, mutedPaint)
+                    y += 12.5f
+                }
+                y += 6f
+            }
+
+            // Outer frame accent at bottom of content
+            val sigY = (y + 38f).coerceAtLeast(560f).coerceAtMost(700f)
+            val signer = pimpinanName.ifBlank { data.pimpinanSignerName }.trim()
+                .ifBlank { "................................" }
+
+            canvas.drawText("Petugas / Bendahara,", left + 20f, sigY, mutedPaint)
+            canvas.drawText("Mengetahui, Pimpinan Pesantren,", right - 195f, sigY, mutedPaint)
+            canvas.drawLine(left + 20f, sigY + 54f, left + 185f, sigY + 54f, borderPaint)
+            canvas.drawLine(right - 195f, sigY + 54f, right - 15f, sigY + 54f, borderPaint)
+            canvas.drawText("( ${data.petugas.ifBlank { "..................." }} )", left + 20f, sigY + 69f, boldBody)
+            canvas.drawText("( $signer )", right - 195f, sigY + 69f, boldBody)
+
+            // Thin footer stamp
+            canvas.drawRect(left - 8f, 98f, right + 8f, (sigY + 92f).coerceAtMost(810f), outerBorder)
+            canvas.drawText(
+                "Dokumen sah diterbitkan oleh sistem MY RIMUT • Pondok Pesantren Riyadlul Muttaqien",
+                left,
+                824f,
+                mutedPaint
+            )
 
             document.finishPage(page)
             document.writeTo(outputStream)

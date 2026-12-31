@@ -32,17 +32,23 @@ import com.example.receiver.PerizinanReminderReceiver
 import com.example.ui.viewmodel.MainViewModel
 import com.example.util.Formatters
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AbsensiScreen(vm: MainViewModel) {
+fun AbsensiScreen(
+    vm: MainViewModel,
+    initialJadwalId: Int = 0,
+    onConsumeInitialJadwal: () -> Unit = {}
+) {
     val role by vm.currentRole.collectAsStateWithLifecycle()
     val santriList by vm.santriList.collectAsStateWithLifecycle()
     val ustazList by vm.ustazList.collectAsStateWithLifecycle()
     val absensiList by vm.absensiList.collectAsStateWithLifecycle()
+    val jadwalList by vm.jadwalMengajiList.collectAsStateWithLifecycle()
+    val kitabList by vm.kitabList.collectAsStateWithLifecycle()
     val canManage = RoleAccess.canManageAbsensi(role)
-    val isMonitor = RoleAccess.isReadOnlyMonitor(role)
 
     val selectedChildId by vm.selectedChildId.collectAsStateWithLifecycle()
-    val scopedSantri = remember(santriList, ustazList, role, selectedChildId) {
+    val scopedSantri = remember(santriList, ustazList, role, selectedChildId, jadwalList) {
         if (role == UserRole.WALI_SANTRI) {
             val activeIds = vm.scopedSantriIdsForWali(santriList)
             santriList.filter { it.id in activeIds }
@@ -54,9 +60,20 @@ fun AbsensiScreen(vm: MainViewModel) {
             absensiList.filter { it.santriId in scopedSantriIds }
         } else absensiList
     }
+    val activeJadwal = remember(jadwalList) { jadwalList.filter { it.isActive } }
+
     var showAdd by remember { mutableStateOf(false) }
+    var preselectedJadwalId by remember { mutableStateOf(0) }
     var deleteAbsensiTarget by remember { mutableStateOf<Absensi?>(null) }
     val canDelete = RoleAccess.canDeleteData(role)
+
+    LaunchedEffect(initialJadwalId) {
+        if (initialJadwalId > 0) {
+            preselectedJadwalId = initialJadwalId
+            showAdd = true
+            onConsumeInitialJadwal()
+        }
+    }
 
     val hadir = visibleAbsen.count { it.status == "Hadir" }
     val izin = visibleAbsen.count { it.status == "Izin" }
@@ -87,7 +104,12 @@ fun AbsensiScreen(vm: MainViewModel) {
                     }
                 }
             }
-            item { SectionHeader("Riwayat Absensi Harian", "Anti absensi ganda per santri, tanggal, dan sesi") }
+            item {
+                SectionHeader(
+                    "Riwayat Absensi Harian",
+                    "Sesuai jadwal mengaji (anti ganda per santri, tanggal, sesi, kitab & jadwal)"
+                )
+            }
             if (visibleAbsen.isEmpty()) {
                 item { EmptyStateCard("Belum Ada Absensi", "Catatan kehadiran akan tampil di sini.") }
             } else {
@@ -98,10 +120,26 @@ fun AbsensiScreen(vm: MainViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(a.santriNama, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("${Formatters.formatShortDateId(a.tanggal)} • Sesi ${a.sesi} • ${a.kelas}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (a.keterangan.isNotBlank()) Text(a.keterangan, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    "${Formatters.formatShortDateId(a.tanggal)} • Sesi ${a.sesi} • ${a.kelas}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (a.kitabNama.isNotBlank() || a.pengajarNama.isNotBlank()) {
+                                    val detail = buildString {
+                                        if (a.kitabNama.isNotBlank()) append("Kitab: ${a.kitabNama}")
+                                        if (a.pengajarNama.isNotBlank()) {
+                                            if (isNotEmpty()) append(" • ")
+                                            append(a.pengajarNama)
+                                        }
+                                    }
+                                    Text(detail, style = MaterialTheme.typography.labelSmall, color = Emerald800, fontWeight = FontWeight.Medium)
+                                }
+                                if (a.keterangan.isNotBlank()) {
+                                    Text(a.keterangan, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                             val (bg, fg) = semanticStatusColors(a.status)
                             StatusPill(a.status, bg, fg)
@@ -118,52 +156,301 @@ fun AbsensiScreen(vm: MainViewModel) {
                 }
             }
         }
-        if (canManage && scopedSantri.isNotEmpty()) {
+        if (canManage && (scopedSantri.isNotEmpty() || activeJadwal.isNotEmpty())) {
             ExtendedFloatingActionButton(
-                onClick = { showAdd = true },
+                onClick = {
+                    preselectedJadwalId = activeJadwal.firstOrNull()?.id ?: 0
+                    showAdd = true
+                },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("Catat Absensi") },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .testTag("fab_add_absensi")
             )
         }
     }
 
-    if (showAdd && scopedSantri.isNotEmpty()) {
+    if (showAdd) {
+        var useJadwalMode by remember { mutableStateOf(activeJadwal.isNotEmpty()) }
+        var tanggal by remember { mutableStateOf(Formatters.todayIso()) }
+
+        // Jadwal mode state
+        val initialJadwal = activeJadwal.firstOrNull { it.id == preselectedJadwalId } ?: activeJadwal.firstOrNull()
+        var selectedJadwal by remember { mutableStateOf(initialJadwal) }
+        var jadwalExpanded by remember { mutableStateOf(false) }
+
+        val jadwalSlots = remember(selectedJadwal) {
+            selectedJadwal?.waktuSlots()?.map { it.sesi }?.takeIf { it.isNotEmpty() }
+                ?: listOf("Subuh", "Dhuha", "Ashar", "Maghrib", "Isya")
+        }
+        val jadwalKitabs = remember(selectedJadwal) {
+            selectedJadwal?.kitabNamesList().orEmpty()
+        }
+        var selectedSesi by remember(selectedJadwal) { mutableStateOf(jadwalSlots.firstOrNull() ?: "Subuh") }
+        var selectedKitab by remember(selectedJadwal) { mutableStateOf(jadwalKitabs.firstOrNull().orEmpty()) }
+
+        val jadwalParticipants = remember(selectedJadwal, santriList) {
+            val j = selectedJadwal ?: return@remember emptyList()
+            val idSet = j.santriIdsList().toSet()
+            val nisSet = j.santriNisList().map { it.lowercase() }.toSet()
+            santriList.filter { it.id in idSet || it.nis.lowercase() in nisSet }
+        }
+        val statusBySantriId = remember(selectedJadwal, jadwalParticipants) {
+            mutableStateMapOf<Int, String>().apply {
+                jadwalParticipants.forEach { put(it.id, "Hadir") }
+            }
+        }
+        val noteBySantriId = remember(selectedJadwal, jadwalParticipants) {
+            mutableStateMapOf<Int, String>()
+        }
+
+        // Manual mode state
         var selectedIdx by remember { mutableStateOf(0) }
-        var sesi by remember { mutableStateOf("Subuh") }
-        var status by remember { mutableStateOf("Hadir") }
-        var ket by remember { mutableStateOf("") }
+        var manualSesi by remember { mutableStateOf("Subuh") }
+        var manualStatus by remember { mutableStateOf("Hadir") }
+        var manualKet by remember { mutableStateOf("") }
+        var manualKitab by remember { mutableStateOf("") }
+
         AlertDialog(
             onDismissRequest = { showAdd = false },
-            title = { Text(if (role == UserRole.USTAZ) "Absen Santri Kelompok Anda" else "Catat Absensi Santri") },
+            title = { Text("Catat Absensi Santri") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Pilih Santri:", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(scopedSantri.indices.toList()) { i ->
-                            FilterChip(selected = selectedIdx == i, onClick = { selectedIdx = i }, label = { Text(scopedSantri[i].namaLengkap.split(" ").first()) })
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 500.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (activeJadwal.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = useJadwalMode,
+                                onClick = { useJadwalMode = true },
+                                label = { Text("Sesuai Jadwal") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                            FilterChip(
+                                selected = !useJadwalMode,
+                                onClick = { useJadwalMode = false },
+                                label = { Text("Manual") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
                         }
                     }
-                    Text("Sesi Kajian / Jamaah:", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf("Subuh", "Dhuha", "Ashar", "Maghrib", "Isya")) { s ->
-                            FilterChip(selected = sesi == s, onClick = { sesi = s }, label = { Text(s) })
+
+                    OutlinedTextField(
+                        value = tanggal,
+                        onValueChange = { tanggal = it },
+                        label = { Text("Tanggal (YYYY-MM-DD)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (useJadwalMode && selectedJadwal != null) {
+                        ExposedDropdownMenuBox(
+                            expanded = jadwalExpanded,
+                            onExpandedChange = { jadwalExpanded = it },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = "${selectedJadwal!!.judulJadwal} — ${selectedJadwal!!.pengajarNama}",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Pilih Jadwal Mengaji") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = jadwalExpanded) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .testTag("absensi_jadwal_dropdown")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = jadwalExpanded,
+                                onDismissRequest = { jadwalExpanded = false }
+                            ) {
+                                activeJadwal.forEach { j ->
+                                    DropdownMenuItem(
+                                        text = { Text("${j.judulJadwal} (${j.pengajarNama})") },
+                                        onClick = {
+                                            selectedJadwal = j
+                                            jadwalExpanded = false
+                                        }
+                                    )
+                                }
+                            }
                         }
-                    }
-                    Text("Status Kehadiran:", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf("Hadir", "Izin", "Sakit", "Tanpa Keterangan")) { st ->
-                            FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st) })
+
+                        Text("Sesi / Waktu:", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(jadwalSlots) { s ->
+                                FilterChip(
+                                    selected = selectedSesi == s,
+                                    onClick = { selectedSesi = s },
+                                    label = { Text(s) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
                         }
+
+                        if (jadwalKitabs.isNotEmpty()) {
+                            Text("Kitab yang Dikaji:", style = MaterialTheme.typography.labelMedium)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(jadwalKitabs) { k ->
+                                    FilterChip(
+                                        selected = selectedKitab == k,
+                                        onClick = { selectedKitab = k },
+                                        label = { Text(k) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Peserta (${jadwalParticipants.size} santri):",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(
+                                onClick = {
+                                    jadwalParticipants.forEach { statusBySantriId[it.id] = "Hadir" }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) { Text("Semua Hadir") }
+                        }
+
+                        if (jadwalParticipants.isEmpty()) {
+                            Text(
+                                "Belum ada santri terhubung ke jadwal ini. Tambahkan di menu Jadwal Mengaji.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusWarning
+                            )
+                        } else {
+                            jadwalParticipants.forEach { santri ->
+                                val st = statusBySantriId[santri.id] ?: "Hadir"
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${santri.namaLengkap} (${santri.kelas})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            items(listOf("Hadir", "Izin", "Sakit", "Tanpa Keterangan")) { opt ->
+                                                FilterChip(
+                                                    selected = st == opt,
+                                                    onClick = { statusBySantriId[santri.id] = opt },
+                                                    label = { Text(if (opt == "Tanpa Keterangan") "Alpha" else opt) },
+                                                    modifier = Modifier.heightIn(min = 40.dp)
+                                                )
+                                            }
+                                        }
+                                        if (st != "Hadir") {
+                                            OutlinedTextField(
+                                                value = noteBySantriId[santri.id].orEmpty(),
+                                                onValueChange = { noteBySantriId[santri.id] = it },
+                                                label = { Text("Catatan (opsional)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (scopedSantri.isNotEmpty()) {
+                        Text("Pilih Santri:", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(scopedSantri.indices.toList()) { i ->
+                                FilterChip(
+                                    selected = selectedIdx == i,
+                                    onClick = { selectedIdx = i },
+                                    label = { Text(scopedSantri[i].namaLengkap.split(" ").first()) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                        Text("Sesi Kajian / Jamaah:", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("Subuh", "Dhuha", "Ashar", "Maghrib", "Isya")) { s ->
+                                FilterChip(
+                                    selected = manualSesi == s,
+                                    onClick = { manualSesi = s },
+                                    label = { Text(s) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                        if (kitabList.isNotEmpty()) {
+                            Text("Kitab (opsional):", style = MaterialTheme.typography.labelMedium)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = manualKitab.isBlank(),
+                                        onClick = { manualKitab = "" },
+                                        label = { Text("Umum") },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                                items(kitabList.map { it.namaKitab }.distinct()) { k ->
+                                    FilterChip(
+                                        selected = manualKitab == k,
+                                        onClick = { manualKitab = k },
+                                        label = { Text(k) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text("Status Kehadiran:", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("Hadir", "Izin", "Sakit", "Tanpa Keterangan")) { st ->
+                                FilterChip(
+                                    selected = manualStatus == st,
+                                    onClick = { manualStatus = st },
+                                    label = { Text(st) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                        OutlinedTextField(manualKet, { manualKet = it }, label = { Text("Keterangan (opsional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedTextField(ket, { ket = it }, label = { Text("Keterangan (opsional)") }, singleLine = true)
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    vm.recordAbsensi(scopedSantri[selectedIdx], Formatters.todayIso(), sesi, status, ket)
-                    showAdd = false
-                }) { Text("Simpan") }
+                Button(
+                    enabled = if (useJadwalMode) selectedJadwal != null && jadwalParticipants.isNotEmpty() else scopedSantri.isNotEmpty(),
+                    onClick = {
+                        if (useJadwalMode && selectedJadwal != null) {
+                            val j = selectedJadwal!!
+                            val kId = kitabList.firstOrNull { it.namaKitab.equals(selectedKitab, true) }?.id ?: 0
+                            val entries = jadwalParticipants.map { s ->
+                                Triple(s, statusBySantriId[s.id] ?: "Hadir", noteBySantriId[s.id].orEmpty())
+                            }
+                            vm.recordAbsensiBatch(j, tanggal, selectedSesi, kId, selectedKitab, entries)
+                        } else if (scopedSantri.isNotEmpty()) {
+                            val kId = kitabList.firstOrNull { it.namaKitab.equals(manualKitab, true) }?.id ?: 0
+                            vm.recordAbsensi(
+                                scopedSantri[selectedIdx.coerceIn(0, scopedSantri.lastIndex)],
+                                tanggal,
+                                manualSesi,
+                                manualStatus,
+                                manualKet,
+                                kitabId = kId,
+                                kitabNama = manualKitab
+                            )
+                        }
+                        showAdd = false
+                    },
+                    modifier = Modifier.testTag("absensi_save_button")
+                ) { Text("Simpan") }
             },
             dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Batal") } }
         )

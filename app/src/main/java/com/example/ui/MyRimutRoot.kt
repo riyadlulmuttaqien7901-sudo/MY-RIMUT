@@ -57,6 +57,7 @@ private fun visibleMenuItems(role: UserRole, cloudProfile: CloudUserProfile? = n
         NavMenuItem(AppRoute.DASHBOARD, Icons.Outlined.Dashboard, "Utama"),
         NavMenuItem(AppRoute.SANTRI, Icons.Outlined.Groups, "Pendidikan Pesantren"),
         NavMenuItem(AppRoute.USTAZ, Icons.Outlined.School, "Pendidikan Pesantren"),
+        NavMenuItem(AppRoute.JADWAL_MENGAJI, Icons.Outlined.EventNote, "Pendidikan Pesantren"),
         NavMenuItem(AppRoute.ABSENSI, Icons.Outlined.FactCheck, "Pendidikan Pesantren"),
         NavMenuItem(AppRoute.PERIZINAN, Icons.Outlined.Badge, "Pendidikan Pesantren"),
         NavMenuItem(AppRoute.PEMBINAAN, Icons.Outlined.Gavel, "Pendidikan Pesantren"),
@@ -124,6 +125,7 @@ private fun visibleMenuItems(role: UserRole, cloudProfile: CloudUserProfile? = n
     return all.filter { item ->
         when (item.route) {
             AppRoute.USTAZ -> role != UserRole.WALI_SANTRI
+            AppRoute.JADWAL_MENGAJI -> RoleAccess.canManageJadwalMengaji(role)
             AppRoute.PEMBINAAN -> RoleAccess.canViewPembinaan(role)
             AppRoute.PENILAIAN -> RoleAccess.canViewPenilaian(role)
             AppRoute.KEUANGAN -> RoleAccess.canViewKeuangan(role) || role == UserRole.WALI_SANTRI
@@ -150,10 +152,13 @@ fun MyRimutRoot(vm: MainViewModel, cloudProfile: CloudUserProfile? = null, onSig
     val allCloudUsers by vm.cloudUsers.collectAsStateWithLifecycle()
     val config by vm.appConfig.collectAsStateWithLifecycle()
     val receiptDialog by vm.receiptDialog.collectAsStateWithLifecycle()
+    val pimpinanSignerOptions by vm.pimpinanSignerOptions.collectAsStateWithLifecycle()
+    val primaryPimpinanName by vm.primaryPimpinanName.collectAsStateWithLifecycle()
     val updateDialogRelease by vm.updateDialogRelease.collectAsStateWithLifecycle()
     val inAppNotifications by vm.inAppNotifications.collectAsStateWithLifecycle()
     val unreadNotifCount by vm.unreadNotifCount.collectAsStateWithLifecycle()
     var showNotifSheet by remember { mutableStateOf(false) }
+    var pendingAbsensiJadwalId by remember { mutableStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val ctx = androidx.compose.ui.platform.LocalContext.current
 
@@ -390,7 +395,15 @@ fun MyRimutRoot(vm: MainViewModel, cloudProfile: CloudUserProfile? = null, onSig
                             AppRoute.DASHBOARD -> DashboardScreen(vm, cloudProfile) { currentRoute = it }
                             AppRoute.SANTRI -> SantriScreen(vm)
                             AppRoute.USTAZ -> UstazScreen(vm)
-                            AppRoute.ABSENSI -> AbsensiScreen(vm)
+                            AppRoute.JADWAL_MENGAJI -> JadwalMengajiScreen(vm) { jadwalId ->
+                                pendingAbsensiJadwalId = jadwalId
+                                currentRoute = AppRoute.ABSENSI
+                            }
+                            AppRoute.ABSENSI -> AbsensiScreen(
+                                vm = vm,
+                                initialJadwalId = pendingAbsensiJadwalId,
+                                onConsumeInitialJadwal = { pendingAbsensiJadwalId = 0 }
+                            )
                             AppRoute.PERIZINAN -> PerizinanScreen(vm)
                             AppRoute.PEMBINAAN -> PembinaanScreen(vm)
                             AppRoute.KITAB_KUNING -> KitabKuningScreen(vm)
@@ -454,7 +467,12 @@ fun MyRimutRoot(vm: MainViewModel, cloudProfile: CloudUserProfile? = null, onSig
     }
 
     receiptDialog?.let { data ->
-        DigitalKuitansiDialog(data = data, onDismiss = { vm.dismissReceipt() })
+        DigitalKuitansiDialog(
+            data = data,
+            pimpinanOptions = pimpinanSignerOptions,
+            defaultPimpinan = primaryPimpinanName,
+            onDismiss = { vm.dismissReceipt() }
+        )
     }
 
     if (showNotifSheet) {

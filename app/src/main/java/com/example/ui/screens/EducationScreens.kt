@@ -31,13 +31,18 @@ import coil.compose.AsyncImage
 import com.example.data.cloud.AccountStatus
 import com.example.data.cloud.CloudUserProfile
 import com.example.data.cloud.normalizePhone
+import com.example.data.model.JadwalMengaji
+import com.example.data.model.Kitab
 import com.example.data.model.RoleAccess
 import com.example.data.model.Santri
+import com.example.data.model.SantriKitabMap
 import com.example.data.model.UserRole
 import com.example.data.model.Ustaz
+import com.example.data.raport.RaportSemesterEngine
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
+import com.example.ui.viewmodel.TeacherOption
 import com.example.util.Formatters
 
 @Composable
@@ -46,8 +51,16 @@ fun SantriScreen(vm: MainViewModel) {
     val allSantri by vm.santriList.collectAsStateWithLifecycle()
     val allUstaz by vm.ustazList.collectAsStateWithLifecycle()
     val cloudUsers by vm.cloudUsers.collectAsStateWithLifecycle()
+    val localUsers by vm.users.collectAsStateWithLifecycle()
+    val jadwalList by vm.jadwalMengajiList.collectAsStateWithLifecycle()
+    val kitabMapList by vm.santriKitabMapList.collectAsStateWithLifecycle()
+    val kitabList by vm.kitabList.collectAsStateWithLifecycle()
     val canManage = RoleAccess.canManageSantri(role)
+    val canManageMapping = RoleAccess.canManageJadwalMengaji(role)
     val isMonitor = RoleAccess.isReadOnlyMonitor(role)
+    val teachers = remember(allUstaz, allSantri, cloudUsers, localUsers) {
+        vm.availableTeachers(allUstaz, allSantri)
+    }
 
     val visibleBase = remember(allSantri, allUstaz, role) {
         vm.santriForCurrentRole(allSantri, allUstaz)
@@ -220,11 +233,30 @@ fun SantriScreen(vm: MainViewModel) {
                     )
             }
         }
+        val santriJadwal = remember(s, jadwalList) {
+            val sNis = s.nis.trim().lowercase()
+            jadwalList.filter { j ->
+                j.isActive && (s.id in j.santriIdsList() || (sNis.isNotBlank() && sNis in j.santriNisList().map { it.lowercase() }))
+            }
+        }
+        val santriOverrides = remember(s, kitabMapList) {
+            val sNis = s.nis.trim().lowercase()
+            kitabMapList.filter { m ->
+                m.santriId == s.id || (sNis.isNotBlank() && m.santriNis.trim().lowercase() == sNis)
+            }
+        }
         SantriDetailCardDialog(
             santri = s,
             linkedWalis = linkedWalis,
+            jadwalEntries = santriJadwal,
+            overrides = santriOverrides,
+            kitabList = kitabList,
+            teachers = teachers,
             canManage = canManage,
+            canManageMapping = canManageMapping,
             showWaliSync = RoleAccess.canManageUsers(role),
+            onSaveOverride = { item -> vm.saveSantriKitabOverride(item) },
+            onDeleteOverride = { item -> vm.deleteSantriKitabOverride(item) },
             onDismiss = { selectedSantri = null },
             onEdit = {
                 selectedSantri = null
@@ -405,21 +437,31 @@ private fun SantriFormDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SantriDetailCardDialog(
     santri: Santri,
     linkedWalis: List<CloudUserProfile>,
+    jadwalEntries: List<JadwalMengaji>,
+    overrides: List<SantriKitabMap>,
+    kitabList: List<Kitab>,
+    teachers: List<TeacherOption>,
     canManage: Boolean,
+    canManageMapping: Boolean,
     showWaliSync: Boolean,
+    onSaveOverride: (SantriKitabMap) -> Unit,
+    onDeleteOverride: (SantriKitabMap) -> Unit,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onGraduate: () -> Unit,
     onDeactivate: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var showAddMapping by remember { mutableStateOf(false) }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -457,13 +499,86 @@ private fun SantriDetailCardDialog(
                     InfoLine("Tanggal Masuk", Formatters.formatDateId(santri.tanggalMasuk))
                     InfoLine("Status", santri.status)
                     if (santri.catatan.isNotBlank()) InfoLine("Catatan", santri.catatan)
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Kitab & Pengajar Santri", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        if (canManageMapping) {
+                            TextButton(
+                                onClick = { showAddMapping = true },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("santri_add_kitab_map")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Atur Kitab")
+                            }
+                        }
+                    }
+
+                    val fromSchedules = jadwalEntries.flatMap { j ->
+                        j.kitabNamesList().map { k -> Triple(k, j.pengajarNama, j.judulJadwal) }
+                    }
+                    if (fromSchedules.isEmpty() && overrides.isEmpty()) {
+                        Text(
+                            "Belum ada pemetaan kitab khusus. Tambahkan lewat Jadwal Mengaji atau tombol 'Atur Kitab'.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        fromSchedules.forEach { (kitab, pengajar, judul) ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Emerald50,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Text(kitab, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = Emerald900)
+                                    Text("Pengajar: $pengajar • Jadwal: $judul", style = MaterialTheme.typography.labelSmall, color = Emerald800)
+                                }
+                            }
+                        }
+                        overrides.forEach { ov ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Gold50.copy(alpha = 0.7f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ov.kitabNama, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = Emerald900)
+                                        Text(
+                                            "Pengajar: ${ov.pengajarNama}" + if (ov.fanIlmu.isNotBlank()) " • ${ov.fanIlmu}" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Emerald800
+                                        )
+                                    }
+                                    if (canManageMapping) {
+                                        IconButton(
+                                            onClick = { onDeleteOverride(ov) },
+                                            modifier = Modifier.testTag("delete_kitab_map_${ov.id}")
+                                        ) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus pemetaan ${ov.kitabNama}", tint = StatusDanger, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (canManage) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                 Text("Atur Kelas")
                             }
                             if (santri.status == "Aktif") {
-                                FilledTonalButton(onClick = onGraduate, modifier = Modifier.weight(1f)) {
+                                FilledTonalButton(onClick = onGraduate, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                     Text("Luluskan")
                                 }
                             }
@@ -471,20 +586,118 @@ private fun SantriDetailCardDialog(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (canManage && santri.status == "Aktif") {
-                            TextButton(onClick = onDeactivate, modifier = Modifier.weight(1f)) {
+                            TextButton(onClick = onDeactivate, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                 Text("Nonaktifkan", color = StatusWarning)
                             }
                         }
                         if (canManage) {
-                            TextButton(onClick = onDelete, modifier = Modifier.weight(1f).testTag("detail_delete_santri")) {
+                            TextButton(onClick = onDelete, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("detail_delete_santri")) {
                                 Text("Hapus", color = StatusDanger)
                             }
                         }
-                        Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Tutup") }
+                        Button(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Tutup") }
                     }
                 }
             }
         }
+    }
+
+    if (showAddMapping) {
+        var kitabNama by remember { mutableStateOf(kitabList.firstOrNull()?.namaKitab.orEmpty()) }
+        var selectedTeacher by remember { mutableStateOf(teachers.firstOrNull()) }
+        var teacherExpanded by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showAddMapping = false },
+            title = { Text("Atur Kitab & Pengajar") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "1 santri dapat mengaji beberapa kitab dengan Ustaz/Pimpinan berbeda. Nama pengajar tidak ditampilkan di PDF Raport.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (kitabList.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(kitabList.map { it.namaKitab }.distinct()) { kn ->
+                                FilterChip(
+                                    selected = kitabNama.equals(kn, true),
+                                    onClick = { kitabNama = kn },
+                                    label = { Text(kn) },
+                                    modifier = Modifier.heightIn(min = 44.dp)
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = kitabNama,
+                        onValueChange = { kitabNama = it },
+                        label = { Text("Nama Kitab") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ExposedDropdownMenuBox(
+                        expanded = teacherExpanded,
+                        onExpandedChange = { teacherExpanded = it },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = selectedTeacher?.displayLabel().orEmpty(),
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Ustaz / Pimpinan Pengajar") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = teacherExpanded) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                        )
+                        ExposedDropdownMenu(
+                            expanded = teacherExpanded,
+                            onDismissRequest = { teacherExpanded = false }
+                        ) {
+                            teachers.forEach { t ->
+                                DropdownMenuItem(
+                                    text = { Text(t.displayLabel()) },
+                                    onClick = {
+                                        selectedTeacher = t
+                                        teacherExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = kitabNama.isNotBlank() && selectedTeacher != null,
+                    onClick = {
+                        val teacher = selectedTeacher ?: return@Button
+                        val matchedKitab = kitabList.firstOrNull { it.namaKitab.equals(kitabNama.trim(), true) }
+                        val resolvedFan = matchedKitab?.bidang?.takeIf { it.isNotBlank() }
+                            ?: RaportSemesterEngine.detectFanByKeyword(kitabNama)
+                            ?: ""
+                        onSaveOverride(
+                            SantriKitabMap(
+                                santriId = santri.id,
+                                santriNama = santri.namaLengkap,
+                                santriNis = santri.nis,
+                                kitabId = matchedKitab?.id ?: 0,
+                                kitabNama = kitabNama.trim(),
+                                fanIlmu = resolvedFan,
+                                pengajarId = teacher.id,
+                                pengajarNama = teacher.nama,
+                                pengajarRole = teacher.roleCode,
+                                isOverride = true
+                            )
+                        )
+                        showAddMapping = false
+                    },
+                    modifier = Modifier.testTag("save_santri_kitab_map")
+                ) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { showAddMapping = false }) { Text("Batal") } }
+        )
     }
 }
 
@@ -533,8 +746,9 @@ fun UstazScreen(vm: MainViewModel) {
                         Text("Kelompok: ${u.kelompokKajian} • HP: ${u.noHp}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Surface(shape = RoundedCornerShape(10.dp), color = Emerald50, modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                "Santri Binaan (${members.size}): " +
-                                    if (members.isEmpty()) "Belum ada santri dikelompokkan" else members.joinToString(", ") { it.namaLengkap.split(" ").first() },
+                                "Binaan: " +
+                                    if (members.isEmpty()) "Tanpa binaan"
+                                    else "${members.size} santri (${members.joinToString(", ") { it.namaLengkap.split(" ").first() }})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Emerald900,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)

@@ -48,9 +48,11 @@ private val seedMutex = Mutex()
         Jamaah::class,
         PenilaianSantri::class,
         RekeningPesantren::class,
-        MutasiRekening::class
+        MutasiRekening::class,
+        JadwalMengaji::class,
+        SantriKitabMap::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class MyRimutDatabase : RoomDatabase() {
@@ -275,6 +277,96 @@ abstract class MyRimutDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `jadwal_mengaji` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `scheduleKey` TEXT NOT NULL,
+                        `pengajarId` TEXT NOT NULL,
+                        `pengajarNama` TEXT NOT NULL,
+                        `pengajarRole` TEXT NOT NULL,
+                        `judulJadwal` TEXT NOT NULL,
+                        `kelompokKajian` TEXT NOT NULL,
+                        `kitabIdsCsv` TEXT NOT NULL,
+                        `kitabNamesCsv` TEXT NOT NULL,
+                        `waktuSesiJson` TEXT NOT NULL,
+                        `hariAktifCsv` TEXT NOT NULL,
+                        `santriIdsCsv` TEXT NOT NULL,
+                        `santriNisCsv` TEXT NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `catatan` TEXT NOT NULL,
+                        `updatedAtIso` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `santri_kitab_map` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `santriId` INTEGER NOT NULL,
+                        `santriNama` TEXT NOT NULL,
+                        `santriNis` TEXT NOT NULL,
+                        `kitabId` INTEGER NOT NULL,
+                        `kitabNama` TEXT NOT NULL,
+                        `fanIlmu` TEXT NOT NULL,
+                        `pengajarId` TEXT NOT NULL,
+                        `pengajarNama` TEXT NOT NULL,
+                        `pengajarRole` TEXT NOT NULL,
+                        `jadwalId` INTEGER NOT NULL,
+                        `isOverride` INTEGER NOT NULL,
+                        `updatedAtIso` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_santri_kitab_map_santriNis_kitabNama_pengajarNama` ON `santri_kitab_map` (`santriNis`, `kitabNama`, `pengajarNama`)"
+                )
+                // Recreate absensi safely to expand unique index to (santriId, tanggal, sesi, kitabId, jadwalId)
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `absensi_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `santriId` INTEGER NOT NULL,
+                        `santriNama` TEXT NOT NULL,
+                        `nis` TEXT NOT NULL,
+                        `kelas` TEXT NOT NULL,
+                        `kelompokKajian` TEXT NOT NULL,
+                        `tanggal` TEXT NOT NULL,
+                        `sesi` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `keterangan` TEXT NOT NULL,
+                        `pencatat` TEXT NOT NULL,
+                        `jadwalId` INTEGER NOT NULL DEFAULT 0,
+                        `kitabId` INTEGER NOT NULL DEFAULT 0,
+                        `kitabNama` TEXT NOT NULL DEFAULT '',
+                        `pengajarNama` TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `absensi_new` (
+                        `id`, `santriId`, `santriNama`, `nis`, `kelas`, `kelompokKajian`,
+                        `tanggal`, `sesi`, `status`, `keterangan`, `pencatat`,
+                        `jadwalId`, `kitabId`, `kitabNama`, `pengajarNama`
+                    )
+                    SELECT
+                        `id`, `santriId`, `santriNama`, `nis`, `kelas`, `kelompokKajian`,
+                        `tanggal`, `sesi`, `status`, `keterangan`, `pencatat`,
+                        0, 0, '', ''
+                    FROM `absensi`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `absensi`")
+                db.execSQL("ALTER TABLE `absensi_new` RENAME TO `absensi`")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_absensi_santriId_tanggal_sesi_kitabId_jadwalId` ON `absensi` (`santriId`, `tanggal`, `sesi`, `kitabId`, `jadwalId`)"
+                )
+            }
+        }
+
         const val ONLINE_CLOUD_ONLY = true
 
         fun getInstance(context: Context): MyRimutDatabase {
@@ -284,7 +376,7 @@ abstract class MyRimutDatabase : RoomDatabase() {
                     MyRimutDatabase::class.java,
                     "my_rimut_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                     .addCallback(SeedCallback(context.applicationContext))
                     .fallbackToDestructiveMigration(true)
                     .build()

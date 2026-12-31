@@ -350,6 +350,17 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidPesantrenConfig(data) {
+      return data.keys().hasAll(['primaryPimpinanUid', 'primaryPimpinanName', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'primaryPimpinanUid', 'primaryPimpinanName', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.primaryPimpinanUid is string && data.primaryPimpinanUid.size() <= 128 &&
+        data.primaryPimpinanName is string && data.primaryPimpinanName.size() <= 120 &&
+        isOptionalBoundedString(data, 'updatedBy', 120) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     function isRecipientOrOwner(data) {
       return isSignedIn() && (
         data.ownerUid == request.auth.uid ||
@@ -598,11 +609,19 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // Developer / Google AI Studio sync metadata (excludes protected sheets_config & release_info)
-    match /app_meta/{metaId} {
-      allow get: if isSignedIn() && isValidId(metaId) && metaId != 'sheets_config' && metaId != 'release_info';
+    // Pesantren config (primary registered Pimpinan signer for PDF Kwitansi & Raport)
+    match /app_meta/pesantren_config {
+      allow get: if isSignedIn();
       allow list: if false;
-      allow create, update: if isSignedIn() && isValidId(metaId) && metaId != 'sheets_config' && metaId != 'release_info' && isSuperAdmin() && isValidAppMeta(incoming());
+      allow create, update: if isStaffAdmin() && isValidPesantrenConfig(incoming());
+      allow delete: if isSuperAdmin();
+    }
+
+    // Developer / Google AI Studio sync metadata (excludes protected configs)
+    match /app_meta/{metaId} {
+      allow get: if isSignedIn() && isValidId(metaId) && metaId != 'sheets_config' && metaId != 'release_info' && metaId != 'pesantren_config';
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(metaId) && metaId != 'sheets_config' && metaId != 'release_info' && metaId != 'pesantren_config' && isSuperAdmin() && isValidAppMeta(incoming());
       allow delete: if false;
     }
 
@@ -695,10 +714,20 @@ service cloud.firestore {
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
 
-    // Education & Santri records (Staff Admin & Ustaz write; Pimpinan & linked Wali read)
+    // Education & Santri records (Staff Admin, Pimpinan & Ustaz write; linked Wali read)
     match /absensi_cloud/{docId} {
       allow get, list: if isStaffAdmin() || isPimpinan() || isUstaz() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
-      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'absensi_cloud');
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'absensi_cloud');
+      allow delete: if isStaffAdmin() && isValidId(docId);
+    }
+    match /jadwal_mengaji_cloud/{docId} {
+      allow get, list: if isApprovedUser();
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'jadwal_mengaji_cloud');
+      allow delete: if isStaffAdmin() && isValidId(docId);
+    }
+    match /santri_kitab_map_cloud/{docId} {
+      allow get, list: if isApprovedUser();
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'santri_kitab_map_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /perizinan_cloud/{docId} {
@@ -707,7 +736,7 @@ service cloud.firestore {
         (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
         (isSignedIn() && 'recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids);
       allow create: if isValidId(docId) && isValidOperationalRecord(incoming(), 'perizinan_cloud') && (
-        isStaffAdmin() || isUstaz() ||
+        isStaffAdmin() || isPimpinan() || isUstaz() ||
         (isApprovedUser() && userDocData().roleCode == 'WALI_SANTRI' && incoming().ownerUid == request.auth.uid && incoming().status == 'Menunggu')
       );
       allow update: if isStaffAdmin() && isValidId(docId) && isValidOperationalRecord(incoming(), 'perizinan_cloud');
@@ -718,17 +747,17 @@ service cloud.firestore {
       allow list: if isStaffAdmin() || isPimpinan() || isUstaz() ||
         (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
         (isSignedIn() && 'recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids);
-      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'pembinaan_cloud');
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'pembinaan_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /kitab_cloud/{docId} {
       allow get, list: if isApprovedUser();
-      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'kitab_cloud');
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'kitab_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /materi_cloud/{docId} {
       allow get, list: if isApprovedUser();
-      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'materi_cloud');
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'materi_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /hafalan_cloud/{docId} {
@@ -736,7 +765,7 @@ service cloud.firestore {
       allow list: if isStaffAdmin() || isPimpinan() || isUstaz() ||
         (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
         (isSignedIn() && 'recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids);
-      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'hafalan_cloud');
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'hafalan_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /penilaian_cloud/{docId} {
@@ -744,19 +773,19 @@ service cloud.firestore {
       allow list: if isStaffAdmin() || isPimpinan() || isUstaz() ||
         (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
         (isSignedIn() && 'recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids);
-      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'penilaian_cloud');
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'penilaian_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
 
-    // Announcements, Agenda & Dakwah (approved users read; Staff Admin / Ustaz manage)
+    // Announcements, Agenda & Dakwah (approved users read; Staff Admin / Pimpinan / Ustaz manage)
     match /pengumuman_cloud/{docId} {
       allow get, list: if isApprovedUser();
-      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'pengumuman_cloud');
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'pengumuman_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /kegiatan_cloud/{docId} {
       allow get, list: if isApprovedUser();
-      allow create, update: if (isStaffAdmin() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'kegiatan_cloud');
+      allow create, update: if (isStaffAdmin() || isPimpinan() || isUstaz()) && isValidId(docId) && isValidOperationalRecord(incoming(), 'kegiatan_cloud');
       allow delete: if isStaffAdmin() && isValidId(docId);
     }
     match /quotes_cloud/{docId} {

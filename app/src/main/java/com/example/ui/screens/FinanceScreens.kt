@@ -34,6 +34,7 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.ReceiptPreviewData
+import com.example.ui.viewmodel.ReceiptTableRow
 import com.example.util.Formatters
 import com.example.util.ProofStorageHelper
 
@@ -240,18 +241,49 @@ fun KeuanganScreen(vm: MainViewModel) {
                                 if (tx.isVoided) {
                                     StatusPill("DIBATALKAN: ${tx.auditNote}", StatusDangerBg, StatusDanger)
                                 }
-                                if (canManage || canDelete) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            val isMasuk = tx.tipe == "MASUK"
+                                            vm.showReceipt(
+                                                ReceiptPreviewData(
+                                                    title = if (isMasuk) "Kwitansi Kas Masuk Operasional" else "Kwitansi Kas Keluar Operasional",
+                                                    nomorKuitansi = tx.nomorTransaksi,
+                                                    namaPihak = tx.petugas.ifBlank { "Kas Operasional Pesantren" },
+                                                    tanggal = Formatters.formatDateId(tx.tanggal),
+                                                    nominal = tx.nominal,
+                                                    tujuan = "${tx.kategori} — ${tx.keterangan}",
+                                                    metode = tx.metodePembayaran,
+                                                    petugas = tx.petugas.ifBlank { "Admin Terpadu" },
+                                                    note = if (tx.isVoided) "Dibatalkan: ${tx.auditNote}" else tx.auditNote,
+                                                    tableRows = listOf(
+                                                        ReceiptTableRow(
+                                                            item = tx.kategori,
+                                                            keterangan = tx.keterangan,
+                                                            jumlah = tx.nominal
+                                                        )
+                                                    ),
+                                                    statusLabel = if (tx.isVoided) "Dibatalkan" else "Terverifikasi",
+                                                    pihakLabel = if (isMasuk) "Dicatat / Diterima" else "Dibayarkan Oleh"
+                                                )
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("receipt_tx_${tx.id}")
                                     ) {
+                                        Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Kwitansi PDF", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (canManage && !tx.isVoided) {
-                                            TextButton(onClick = { voidTarget = tx }, contentPadding = PaddingValues(0.dp)) {
-                                                Text("Batalkan / Koreksi (Audit)", color = StatusWarning, style = MaterialTheme.typography.labelSmall)
+                                            TextButton(onClick = { voidTarget = tx }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                                Text("Koreksi", color = StatusWarning, style = MaterialTheme.typography.labelSmall)
                                             }
-                                        } else {
-                                            Spacer(Modifier.width(1.dp))
                                         }
                                         if (canDelete) {
                                             TextButton(
@@ -448,23 +480,25 @@ fun KeuanganScreen(vm: MainViewModel) {
                                             if (b.terbayar > 0L) {
                                                 TextButton(
                                                     onClick = {
+                                                        val rows = buildList {
+                                                            if (b.komponenBulanan > 0L) add(ReceiptTableRow("Uang Bulanan / SPP", b.bulanPeriode, b.komponenBulanan))
+                                                            if (b.komponenUangMakan > 0L) add(ReceiptTableRow("Uang Makan", b.bulanPeriode, b.komponenUangMakan))
+                                                            if (b.komponenUangJajan > 0L) add(ReceiptTableRow("Uang Jajan", b.bulanPeriode, b.komponenUangJajan))
+                                                            if (isEmpty()) add(ReceiptTableRow(b.judulTagihan, b.bulanPeriode, b.terbayar))
+                                                        }
                                                         vm.showReceipt(
                                                             ReceiptPreviewData(
-                                                                title = "Kuitansi Pembayaran Bulanan",
+                                                                title = "Kuitansi Pembayaran Tagihan",
                                                                 nomorKuitansi = "BILL-${b.id}",
                                                                 namaPihak = "${b.santriNama} (${b.nis})",
                                                                 tanggal = Formatters.formatDateId(b.jatuhTempo),
                                                                 nominal = b.terbayar,
-                                                                tujuan = buildString {
-                                                                    append(b.judulTagihan)
-                                                                    if (hasBreakdown) {
-                                                                        append(" [Bulanan: ${Formatters.formatRupiah(b.komponenBulanan)}, ")
-                                                                        append("Makan: ${Formatters.formatRupiah(b.komponenUangMakan)}, ")
-                                                                        append("Jajan: ${Formatters.formatRupiah(b.komponenUangJajan)}]")
-                                                                    }
-                                                                },
+                                                                tujuan = b.judulTagihan,
                                                                 metode = "Transfer/Tunai",
-                                                                petugas = b.verifikasiOleh.ifBlank { "Admin Terpadu" }
+                                                                petugas = b.verifikasiOleh.ifBlank { "Admin Terpadu" },
+                                                                tableRows = rows,
+                                                                statusLabel = b.status,
+                                                                pihakLabel = "Diterima Dari"
                                                             )
                                                         )
                                                     },

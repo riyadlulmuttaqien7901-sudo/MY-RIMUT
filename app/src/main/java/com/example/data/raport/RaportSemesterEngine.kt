@@ -136,7 +136,8 @@ object RaportSemesterEngine {
         semester: String,
         allEvaluations: List<PenilaianSantri>,
         allHafalan: List<HafalanKitab>,
-        kitabCatalog: List<Kitab>
+        kitabCatalog: List<Kitab>,
+        mappedKitabs: List<Pair<String, String>> = emptyList() // (kitabNama, fanIlmu)
     ): RaportSemesterSummary {
         val matchingEvals = allEvaluations.filter { p ->
             p.santriId == santri.id &&
@@ -145,13 +146,22 @@ object RaportSemesterEngine {
         }
 
         val evalsByFan = matchingEvals.groupBy { resolveFanIlmu(it, kitabCatalog) }
+        val mappedByFan = mappedKitabs.groupBy { (kitabNama, fanRaw) ->
+            canonical12Fan.firstOrNull { BahtsulFanIlmu.matchesFan(fanRaw, it) }
+                ?: detectFanByKeyword(kitabNama)
+                ?: "Fiqh"
+        }
         val activeCatalogFans = kitabCatalog.mapNotNull { k ->
             canonical12Fan.firstOrNull { BahtsulFanIlmu.matchesFan(k.bidang, it) }
         }.toSet()
 
         val rows = canonical12Fan.map { fan ->
             val list = evalsByFan[fan].orEmpty()
-            val kitabs = list.map { it.kitabDikaji.trim() }.filter { it.isNotBlank() }.distinct()
+            val mappedNames = mappedByFan[fan].orEmpty().map { it.first.trim() }.filter { it.isNotBlank() }
+            // STRICT: Only kitab names are shown in the Raport table — never Ustaz/Pimpinan names!
+            val kitabs = (list.map { it.kitabDikaji.trim() } + mappedNames)
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
             val avg = if (list.isEmpty()) null else list.map { it.rataRata }.average().toInt()
             FanIlmuGradeRow(
                 fanIlmu = fan,
@@ -159,7 +169,7 @@ object RaportSemesterEngine {
                 assessmentCount = list.size,
                 averageScore = avg,
                 predikat = if (avg != null) predikatFor(avg) else "Belum Dinilai",
-                isStudied = list.isNotEmpty() || fan in activeCatalogFans
+                isStudied = list.isNotEmpty() || mappedNames.isNotEmpty() || fan in activeCatalogFans
             )
         }
 

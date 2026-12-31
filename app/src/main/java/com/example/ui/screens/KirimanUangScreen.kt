@@ -45,6 +45,7 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.ReceiptPreviewData
+import com.example.ui.viewmodel.ReceiptTableRow
 import com.example.util.Formatters
 import com.example.util.ProofStorageHelper
 
@@ -573,6 +574,17 @@ fun KirimanUangScreen(vm: MainViewModel) {
                                             append(" • Ke: ${k.rekeningTujuan}")
                                         }
                                     }
+                                    val rows = buildList {
+                                        if (k.nominalBulanan > 0L) add(ReceiptTableRow("Uang Bulanan", k.santriNama.ifBlank { k.keperluan }, k.nominalBulanan))
+                                        if (k.nominalUangMakan > 0L) add(ReceiptTableRow("Uang Makan", k.santriNama.ifBlank { k.keperluan }, k.nominalUangMakan))
+                                        if (isEmpty()) add(
+                                            ReceiptTableRow(
+                                                item = k.keperluan,
+                                                keterangan = "${k.jenisKiriman}${if (k.santriNama.isNotBlank()) " — ${k.santriNama}" else ""}",
+                                                jumlah = k.nominal
+                                            )
+                                        )
+                                    }
                                     vm.showReceipt(
                                         ReceiptPreviewData(
                                             title = "Tanda Terima ${k.keperluan}",
@@ -583,7 +595,10 @@ fun KirimanUangScreen(vm: MainViewModel) {
                                             tujuan = tujuanDetail,
                                             metode = k.metode,
                                             petugas = k.verifikasiOleh.ifBlank { "Admin Terpadu" },
-                                            note = k.catatanAdmin
+                                            note = k.catatanAdmin,
+                                            tableRows = rows,
+                                            statusLabel = k.status,
+                                            pihakLabel = if (isAnak) "Pengirim (Wali)" else "Pengirim"
                                         )
                                     )
                                 }

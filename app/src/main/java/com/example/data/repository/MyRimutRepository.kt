@@ -50,6 +50,8 @@ class MyRimutRepository(private val db: MyRimutDatabase) {
     val alumni: Flow<List<Alumni>> = edu.getAllAlumni()
     val jamaah: Flow<List<Jamaah>> = edu.getAllJamaah()
     val penilaianSantri: Flow<List<PenilaianSantri>> = edu.getAllPenilaianSantri()
+    val jadwalMengaji: Flow<List<JadwalMengaji>> = edu.getAllJadwalMengaji()
+    val santriKitabMap: Flow<List<SantriKitabMap>> = edu.getAllSantriKitabMap()
 
     private suspend fun log(user: UserAccount?, modul: String, aksi: String, detail: String) {
         sys.insertAuditLog(
@@ -436,14 +438,65 @@ class MyRimutRepository(private val db: MyRimutDatabase) {
         log(actor, "Data Ustaz", "STATUS", "Status ${item.namaLengkap} menjadi ${if (!item.isActive) "Aktif" else "Nonaktif"}")
     }
 
-    // Absensi (prevents duplicate entry for same student, date, session)
+    // Absensi (prevents duplicate entry for same student, date, session, kitab, and schedule)
     suspend fun recordAbsensi(actor: UserAccount, item: Absensi): Result<Unit> = runCatching {
-        val dup = edu.countAbsensiDuplicate(item.santriId, item.tanggal, item.sesi)
+        val dup = edu.countAbsensiDuplicate(item.santriId, item.tanggal, item.sesi, item.kitabId, item.jadwalId)
         if (dup > 0) {
-            throw IllegalStateException("Absensi ganda dicegah: ${item.santriNama} sudah diabsen pada ${item.tanggal} sesi ${item.sesi}.")
+            val kitabLabel = if (item.kitabNama.isNotBlank()) " • ${item.kitabNama}" else ""
+            throw IllegalStateException("Absensi ganda dicegah: ${item.santriNama} sudah diabsen pada ${item.tanggal} sesi ${item.sesi}$kitabLabel.")
         }
         edu.upsertAbsensi(item)
-        log(actor, "Absensi", "CATAT", "${item.santriNama} • ${item.sesi} • ${item.status}")
+        val extra = if (item.kitabNama.isNotBlank()) " • ${item.kitabNama}" else ""
+        log(actor, "Absensi", "CATAT", "${item.santriNama} • ${item.sesi}$extra • ${item.status}")
+    }
+
+    suspend fun recordAbsensiBatch(actor: UserAccount, items: List<Absensi>): Result<Int> = runCatching {
+        if (items.isEmpty()) throw IllegalArgumentException("Daftar absensi kosong.")
+        items.forEach { edu.upsertAbsensi(it) }
+        val first = items.first()
+        log(
+            actor,
+            "Absensi",
+            "JADWAL_BATCH",
+            "Mencatat ${items.size} santri • ${first.tanggal} • ${first.sesi}${if (first.kitabNama.isNotBlank()) " • ${first.kitabNama}" else ""}"
+        )
+        items.size
+    }
+
+    // Jadwal Mengaji (1 Ustaz/Pimpinan -> >=1 Kitab -> >=1 Waktu/Sesi + Hari -> List Santri)
+    suspend fun saveJadwalMengaji(actor: UserAccount, item: JadwalMengaji): Result<Long> = runCatching {
+        require(RoleAccess.canManageJadwalMengaji(UserRole.fromCode(actor.roleCode))) {
+            "Anda tidak memiliki hak mengelola jadwal mengaji."
+        }
+        val id = edu.insertJadwalMengaji(item)
+        log(actor, "Jadwal Mengaji", if (item.id == 0) "TAMBAH" else "UBAH", "${item.judulJadwal} (${item.pengajarNama}) • Kitab: ${item.kitabNamesCsv}")
+        if (item.id > 0) item.id.toLong() else id
+    }
+
+    suspend fun deleteJadwalMengaji(actor: UserAccount, item: JadwalMengaji): Result<Unit> = runCatching {
+        require(RoleAccess.canManageJadwalMengaji(UserRole.fromCode(actor.roleCode))) {
+            "Anda tidak memiliki hak menghapus jadwal mengaji."
+        }
+        edu.deleteJadwalMengaji(item.id)
+        log(actor, "Jadwal Mengaji", "HAPUS", "${item.judulJadwal} (${item.pengajarNama})")
+    }
+
+    // Pemetaan Santri <-> Kitab <-> Ustaz/Pimpinan (per-santri override)
+    suspend fun saveSantriKitabMap(actor: UserAccount, item: SantriKitabMap): Result<Long> = runCatching {
+        require(RoleAccess.canManageJadwalMengaji(UserRole.fromCode(actor.roleCode))) {
+            "Anda tidak memiliki hak mengubah pemetaan kitab santri."
+        }
+        val id = edu.upsertSantriKitabMap(item)
+        log(actor, "Pemetaan Kitab", "SIMPAN", "${item.santriNama} • ${item.kitabNama} → ${item.pengajarNama}")
+        if (item.id > 0) item.id.toLong() else id
+    }
+
+    suspend fun deleteSantriKitabMap(actor: UserAccount, item: SantriKitabMap): Result<Unit> = runCatching {
+        require(RoleAccess.canManageJadwalMengaji(UserRole.fromCode(actor.roleCode))) {
+            "Anda tidak memiliki hak menghapus pemetaan kitab santri."
+        }
+        edu.deleteSantriKitabMap(item.id)
+        log(actor, "Pemetaan Kitab", "HAPUS", "${item.santriNama} • ${item.kitabNama} (${item.pengajarNama})")
     }
 
     // Perizinan

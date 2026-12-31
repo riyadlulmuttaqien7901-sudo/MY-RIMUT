@@ -26,10 +26,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Absensi
 import com.example.data.model.HafalanKitab
+import com.example.data.model.JadwalMengaji
 import com.example.data.model.Kitab
 import com.example.data.model.Pembinaan
 import com.example.data.model.PenilaianSantri
 import com.example.data.model.Santri
+import com.example.data.model.SantriKitabMap
 import com.example.data.raport.FanIlmuGradeRow
 import com.example.data.raport.RaportSemesterEngine
 import com.example.ui.components.EmptyStateCard
@@ -54,6 +56,7 @@ private fun raportPredikatColorPair(predikat: String): Pair<Color, Color> = when
  * Adds the full Raport Semester (12 Fan Ilmu) section directly into the parent [LazyColumn].
  * Data is aggregated automatically from existing [PenilaianSantri] and [HafalanKitab] records.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 fun LazyListScope.raportSemesterTabItems(
     scopedSantri: List<Santri>,
     allEvaluations: List<PenilaianSantri>,
@@ -70,7 +73,13 @@ fun LazyListScope.raportSemesterTabItems(
     onToggleOnlyStudied: (Boolean) -> Unit,
     onCopiedMessage: (String) -> Unit,
     allAbsensi: List<Absensi> = emptyList(),
-    allPembinaan: List<Pembinaan> = emptyList()
+    allPembinaan: List<Pembinaan> = emptyList(),
+    allJadwal: List<JadwalMengaji> = emptyList(),
+    allSantriKitabMap: List<SantriKitabMap> = emptyList(),
+    pimpinanOptions: List<String> = emptyList(),
+    defaultPimpinan: String = "",
+    selectedPimpinan: String = "",
+    onSelectPimpinan: (String) -> Unit = {}
 ) {
     if (scopedSantri.isEmpty()) {
         item(key = "raport_empty_santri") {
@@ -84,13 +93,35 @@ fun LazyListScope.raportSemesterTabItems(
     }
 
     val activeSantri = scopedSantri.firstOrNull { it.id == selectedSantriId } ?: scopedSantri.first()
+    val effectivePimpinan = selectedPimpinan.ifBlank { defaultPimpinan }.ifBlank { pimpinanOptions.firstOrNull().orEmpty() }
+    val activeSantriNis = activeSantri.nis.trim().lowercase()
+    // STRICT: Pass ONLY (kitabNama, fanIlmu) — never Ustaz/Pimpinan names!
+    val mappedKitabs = buildList {
+        allJadwal.filter { j ->
+            j.isActive && (activeSantri.id in j.santriIdsList() || (activeSantriNis.isNotBlank() && activeSantriNis in j.santriNisList().map { it.lowercase() }))
+        }.forEach { j ->
+            j.kitabNamesList().forEach { kn ->
+                val fan = kitabCatalog.firstOrNull { it.namaKitab.equals(kn, true) }?.bidang.orEmpty()
+                add(kn to fan)
+            }
+        }
+        allSantriKitabMap.filter { m ->
+            m.santriId == activeSantri.id || (activeSantriNis.isNotBlank() && m.santriNis.trim().lowercase() == activeSantriNis)
+        }.forEach { m ->
+            val fan = m.fanIlmu.ifBlank {
+                kitabCatalog.firstOrNull { it.namaKitab.equals(m.kitabNama, true) }?.bidang.orEmpty()
+            }
+            add(m.kitabNama to fan)
+        }
+    }
     val summary = RaportSemesterEngine.buildReport(
         santri = activeSantri,
         tahunAjaran = selectedTahunAjaran,
         semester = selectedSemester,
         allEvaluations = allEvaluations,
         allHafalan = allHafalan,
-        kitabCatalog = kitabCatalog
+        kitabCatalog = kitabCatalog,
+        mappedKitabs = mappedKitabs
     )
     val displayRows = if (onlyStudied) {
         summary.fanRows.filter { it.assessmentCount > 0 || it.isStudied }
@@ -178,6 +209,47 @@ fun LazyListScope.raportSemesterTabItems(
                         modifier = Modifier.testTag("raport_mode_studied")
                     )
                 }
+
+                if (pimpinanOptions.size > 1) {
+                    var expanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(
+                        expanded = expanded,
+                        onExpandedChange = { expanded = it },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = effectivePimpinan,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Pimpinan Penanda Tangan PDF") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .testTag("raport_pimpinan_selector")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
+                        ) {
+                            pimpinanOptions.forEach { name ->
+                                DropdownMenuItem(
+                                    text = { Text(name) },
+                                    onClick = {
+                                        onSelectPimpinan(name)
+                                        expanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        "Pimpinan PDF: ${effectivePimpinan.ifBlank { "Belum ada Pimpinan terdaftar" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -216,7 +288,8 @@ fun LazyListScope.raportSemesterTabItems(
                     summary = summary,
                     absensiSummary = absensiSummaryText,
                     pembinaanNotes = studentPembinaanNotes,
-                    onlyStudied = onlyStudied
+                    onlyStudied = onlyStudied,
+                    pimpinanName = effectivePimpinan
                 )
                 onCopiedMessage(
                     if (ok) "PDF Raport Semester berhasil disimpan."
@@ -365,7 +438,8 @@ fun LazyListScope.raportSemesterTabItems(
                                 summary = summary,
                                 absensiSummary = absensiSummaryText,
                                 pembinaanNotes = studentPembinaanNotes,
-                                onlyStudied = onlyStudied
+                                onlyStudied = onlyStudied,
+                                pimpinanName = effectivePimpinan
                             )
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Gold500, contentColor = InkDark),

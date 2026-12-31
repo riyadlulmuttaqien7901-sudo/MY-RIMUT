@@ -60,7 +60,7 @@ data class Ustaz(
 
 @Entity(
     tableName = "absensi",
-    indices = [Index(value = ["santriId", "tanggal", "sesi"], unique = true)]
+    indices = [Index(value = ["santriId", "tanggal", "sesi", "kitabId", "jadwalId"], unique = true)]
 )
 data class Absensi(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
@@ -73,7 +73,11 @@ data class Absensi(
     val sesi: String, // Subuh / Dhuha / Ashar / Maghrib / Isya
     val status: String, // Hadir / Izin / Sakit / Tanpa Keterangan
     val keterangan: String = "",
-    val pencatat: String = ""
+    val pencatat: String = "",
+    val jadwalId: Int = 0,
+    val kitabId: Int = 0,
+    val kitabNama: String = "",
+    val pengajarNama: String = ""
 )
 
 @Entity(tableName = "perizinan")
@@ -536,4 +540,100 @@ data class PenilaianSantri(
     val fanIlmu: String = "",
     val semester: String = "",
     val tahunAjaran: String = ""
+)
+
+data class JadwalWaktuSlot(
+    val sesi: String,
+    val jamMulai: String = "",
+    val jamSelesai: String = ""
+) {
+    fun displayLabel(): String {
+        val range = listOf(jamMulai.trim(), jamSelesai.trim()).filter { it.isNotBlank() }.joinToString("–")
+        return if (range.isNotBlank()) "$sesi ($range)" else sesi
+    }
+}
+
+object JadwalWaktuCodec {
+    fun encode(slots: List<JadwalWaktuSlot>): String {
+        val arr = org.json.JSONArray()
+        slots.forEach { slot ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("sesi", slot.sesi)
+                    put("jamMulai", slot.jamMulai)
+                    put("jamSelesai", slot.jamSelesai)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decode(raw: String): List<JadwalWaktuSlot> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val sesi = obj.optString("sesi").trim()
+                    if (sesi.isNotBlank()) {
+                        add(
+                            JadwalWaktuSlot(
+                                sesi = sesi,
+                                jamMulai = obj.optString("jamMulai").trim(),
+                                jamSelesai = obj.optString("jamSelesai").trim()
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+}
+
+@Entity(tableName = "jadwal_mengaji")
+data class JadwalMengaji(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val scheduleKey: String = "",
+    val pengajarId: String = "",
+    val pengajarNama: String,
+    val pengajarRole: String = "USTAZ", // USTAZ / PIMPINAN
+    val judulJadwal: String,
+    val kelompokKajian: String = "",
+    val kitabIdsCsv: String = "",
+    val kitabNamesCsv: String = "",
+    val waktuSesiJson: String = "[]",
+    val hariAktifCsv: String = "",
+    val santriIdsCsv: String = "",
+    val santriNisCsv: String = "",
+    val isActive: Boolean = true,
+    val catatan: String = "",
+    val updatedAtIso: String = ""
+) {
+    fun waktuSlots(): List<JadwalWaktuSlot> = JadwalWaktuCodec.decode(waktuSesiJson)
+    fun kitabNamesList(): List<String> = kitabNamesCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    fun kitabIdsList(): List<Int> = kitabIdsCsv.split(",").mapNotNull { it.trim().toIntOrNull() }
+    fun hariList(): List<String> = hariAktifCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    fun santriIdsList(): List<Int> = santriIdsCsv.split(",").mapNotNull { it.trim().toIntOrNull() }
+    fun santriNisList(): List<String> = santriNisCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+}
+
+@Entity(
+    tableName = "santri_kitab_map",
+    indices = [Index(value = ["santriNis", "kitabNama", "pengajarNama"], unique = true)]
+)
+data class SantriKitabMap(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val santriId: Int = 0,
+    val santriNama: String,
+    val santriNis: String,
+    val kitabId: Int = 0,
+    val kitabNama: String,
+    val fanIlmu: String = "",
+    val pengajarId: String = "",
+    val pengajarNama: String,
+    val pengajarRole: String = "USTAZ", // USTAZ / PIMPINAN
+    val jadwalId: Int = 0,
+    val isOverride: Boolean = true,
+    val updatedAtIso: String = ""
 )

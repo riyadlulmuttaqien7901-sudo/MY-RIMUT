@@ -30,6 +30,7 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.ReceiptPreviewData
+import com.example.ui.viewmodel.ReceiptTableRow
 import com.example.util.Formatters
 
 @Composable
@@ -95,7 +96,28 @@ fun ZakatScreen(vm: MainViewModel) {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TextButton(onClick = {
-                                    vm.showReceipt(ReceiptPreviewData("Kuitansi Penerimaan ${r.kategoriUtama}", r.nomorTransaksi, r.namaMuzaki, Formatters.formatDateId(r.tanggal), r.nominal, r.jenisZakat, r.metode, r.petugas, r.catatan))
+                                    vm.showReceipt(
+                                        ReceiptPreviewData(
+                                            title = "Kuitansi Penerimaan ${r.kategoriUtama}",
+                                            nomorKuitansi = r.nomorTransaksi,
+                                            namaPihak = r.namaMuzaki,
+                                            tanggal = Formatters.formatDateId(r.tanggal),
+                                            nominal = r.nominal,
+                                            tujuan = r.jenisZakat,
+                                            metode = r.metode,
+                                            petugas = r.petugas,
+                                            note = r.catatan,
+                                            tableRows = listOf(
+                                                ReceiptTableRow(
+                                                    item = "${r.kategoriUtama} — ${r.jenisZakat}",
+                                                    keterangan = "Bentuk: ${r.bentuk}${if (r.jumlahBarang.isNotBlank()) " (${r.jumlahBarang})" else ""}",
+                                                    jumlah = r.nominal
+                                                )
+                                            ),
+                                            statusLabel = "Diterima",
+                                            pihakLabel = "Nama Muzaki"
+                                        )
+                                    )
                                 }, contentPadding = PaddingValues(0.dp)) { Text("Lihat & Bagikan Kuitansi") }
                                 if (canDelete) {
                                     TextButton(onClick = { deleteReceiptTarget = r }, modifier = Modifier.testTag("delete_zakat_${r.id}")) {
@@ -327,7 +349,28 @@ fun ShodaqohScreen(vm: MainViewModel) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TextButton(onClick = {
-                                vm.showReceipt(ReceiptPreviewData("Kuitansi Shodaqoh", s.nomorTransaksi, if (s.isAnonim) "Hamba Allah" else s.namaDonatur, Formatters.formatDateId(s.tanggal), s.nominal, "${s.kategori} - ${s.peruntukan}", s.metode, s.petugas))
+                                vm.showReceipt(
+                                    ReceiptPreviewData(
+                                        title = "Kuitansi Shodaqoh",
+                                        nomorKuitansi = s.nomorTransaksi,
+                                        namaPihak = if (s.isAnonim) "Hamba Allah" else s.namaDonatur,
+                                        tanggal = Formatters.formatDateId(s.tanggal),
+                                        nominal = s.nominal,
+                                        tujuan = "${s.kategori} - ${s.peruntukan}",
+                                        metode = s.metode,
+                                        petugas = s.petugas,
+                                        note = s.keterangan,
+                                        tableRows = listOf(
+                                            ReceiptTableRow(
+                                                item = s.kategori,
+                                                keterangan = s.peruntukan,
+                                                jumlah = s.nominal
+                                            )
+                                        ),
+                                        statusLabel = "Diterima",
+                                        pihakLabel = "Nama Donatur"
+                                    )
+                                )
                             }, contentPadding = PaddingValues(0.dp)) { Text("Lihat & Bagikan Kuitansi") }
                             if (canDelete) {
                                 TextButton(onClick = { deleteShodaqohTarget = s }, modifier = Modifier.testTag("delete_shodaqoh_${s.id}")) {

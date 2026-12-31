@@ -1,25 +1,31 @@
 package com.example.ui.components
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.*
-import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.layout.ContentScale
-import coil.compose.AsyncImage
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,13 +35,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import android.widget.Toast
+import coil.compose.AsyncImage
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ReceiptPreviewData
+import com.example.ui.viewmodel.ReceiptTableRow
 import com.example.util.ExportHelper
 import com.example.util.Formatters
 
@@ -275,83 +286,261 @@ fun BarMetricChart(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DigitalKuitansiDialog(
     data: ReceiptPreviewData,
+    pimpinanOptions: List<String> = emptyList(),
+    defaultPimpinan: String = "",
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val initialSigner = remember(data, pimpinanOptions, defaultPimpinan) {
+        data.pimpinanSignerName.ifBlank { defaultPimpinan }.ifBlank { pimpinanOptions.firstOrNull().orEmpty() }
+    }
+    var selectedPimpinan by remember(data, pimpinanOptions, defaultPimpinan) { mutableStateOf(initialSigner) }
+    var signerDropdownExpanded by remember { mutableStateOf(false) }
+
+    val safeNumber = remember(data.nomorKuitansi) {
+        data.nomorKuitansi.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_').ifBlank { "Transaksi" }
+    }
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            val ok = ExportHelper.writeKuitansiPdf(context, uri, data, selectedPimpinan)
+            Toast.makeText(
+                context,
+                if (ok) "PDF kwitansi berhasil disimpan." else "Gagal menyimpan PDF kwitansi.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val previewRows = remember(data) {
+        data.tableRows.ifEmpty {
+            listOf(ReceiptTableRow(item = data.title, keterangan = data.tujuan, jumlah = data.nominal))
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(listOf(Emerald900, Emerald700))
-                        )
+                        .background(Brush.linearGradient(listOf(Emerald900, Emerald700)))
                         .padding(18.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("PONDOK PESANTREN RIYADLUL MUTTAQIEN", style = MaterialTheme.typography.labelSmall, color = Gold200)
-                        Text(data.title, style = MaterialTheme.typography.titleMedium, color = PureWhite, fontWeight = FontWeight.Bold)
-                        Text("No: ${data.nomorKuitansi}", style = MaterialTheme.typography.bodySmall, color = Emerald100)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            "PONDOK PESANTREN RIYADLUL MUTTAQIEN",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold200
+                        )
+                        Text(
+                            data.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PureWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "No: ${data.nomorKuitansi}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Emerald100,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Emerald50
+                            ) {
+                                Text(
+                                    text = data.statusLabel.ifBlank { "Terverifikasi" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Emerald900,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
                 }
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ReceiptRow("Telah Diterima Dari", data.namaPihak)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ReceiptRow(data.pihakLabel.ifBlank { "Telah Diterima Dari" }, data.namaPihak)
                     ReceiptRow("Tanggal", data.tanggal)
-                    ReceiptRow("Metode Pembayaran", data.metode)
-                    ReceiptRow("Untuk Pembayaran", data.tujuan)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    ReceiptRow("Metode", data.metode)
+                    ReceiptRow("Peruntukan", data.tujuan)
+                    ReceiptRow("Petugas", data.petugas)
+
+                    // Mini bordered table preview
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Emerald800)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("Uraian", style = MaterialTheme.typography.labelSmall, color = PureWhite, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.58f))
+                                Text("Jumlah", style = MaterialTheme.typography.labelSmall, color = PureWhite, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.42f))
+                            }
+                            previewRows.forEachIndexed { idx, row ->
+                                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (idx % 2 == 1) Emerald50.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(modifier = Modifier.weight(0.58f)) {
+                                        Text(row.item, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        if (row.keterangan.isNotBlank()) {
+                                            Text(row.keterangan, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Text(
+                                        row.jumlah?.let { Formatters.formatRupiah(it) } ?: "-",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(0.42f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Emerald50,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Nominal", style = MaterialTheme.typography.labelSmall, color = Emerald800)
-                            Text(Formatters.formatRupiah(data.nominal), style = MaterialTheme.typography.headlineMedium, color = Emerald900)
+                            Text("Total Nominal", style = MaterialTheme.typography.labelSmall, color = Emerald800)
+                            Text(Formatters.formatRupiah(data.nominal), style = MaterialTheme.typography.headlineSmall, color = Emerald900, fontWeight = FontWeight.Bold)
                             Text(Formatters.terbilang(data.nominal), style = MaterialTheme.typography.bodySmall, color = Emerald800)
                         }
                     }
+
+                    // Pimpinan Signer Selector
+                    if (pimpinanOptions.size > 1) {
+                        ExposedDropdownMenuBox(
+                            expanded = signerDropdownExpanded,
+                            onExpandedChange = { signerDropdownExpanded = it },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = selectedPimpinan,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Pimpinan Penanda Tangan PDF") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = signerDropdownExpanded) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .testTag("kuitansi_pimpinan_selector")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = signerDropdownExpanded,
+                                onDismissRequest = { signerDropdownExpanded = false }
+                            ) {
+                                pimpinanOptions.forEach { name ->
+                                    DropdownMenuItem(
+                                        text = { Text(name) },
+                                        onClick = {
+                                            selectedPimpinan = name
+                                            signerDropdownExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        ReceiptRow(
+                            "Pimpinan PDF",
+                            selectedPimpinan.ifBlank { "Belum ada Pimpinan terdaftar" }
+                        )
+                    }
+
                     if (data.note.isNotBlank()) {
                         Text(data.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text("Petugas Penerima: ${data.petugas}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.weight(1f)
+                        FilledTonalButton(
+                            onClick = { savePdfLauncher.launch("Kwitansi_${safeNumber}.pdf") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("kuitansi_save_pdf_button")
                         ) {
-                            Text("Tutup")
+                            Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Simpan PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Button(
-                            onClick = {
-                                val text = """
-                                    *${data.title.uppercase()}*
-                                    Pondok Pesantren Riyadlul Muttaqien (MY RIMUT)
-                                    No: ${data.nomorKuitansi}
-                                    Tanggal: ${data.tanggal}
-                                    Diterima dari: ${data.namaPihak}
-                                    Nominal: ${Formatters.formatRupiah(data.nominal)}
-                                    Terbilang: ${Formatters.terbilang(data.nominal)}
-                                    Tujuan: ${data.tujuan}
-                                    Metode: ${data.metode}
-                                    Petugas: ${data.petugas}
-                                    Jazakumullah khairan katsiran.
-                                """.trimIndent()
-                                ExportHelper.shareTextWhatsAppOrChooser(context, text, data.title)
-                            },
-                            modifier = Modifier.weight(1f)
+                            onClick = { ExportHelper.shareKuitansiPdf(context, data, selectedPimpinan) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("kuitansi_share_pdf_button")
                         ) {
                             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Bagikan WA")
+                            Text("Bagikan PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("kuitansi_close_button")
+                        ) {
+                            Text("Tutup")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val text = buildString {
+                                    appendLine("*${data.title.uppercase()}*")
+                                    appendLine("Pondok Pesantren Riyadlul Muttaqien (MY RIMUT)")
+                                    appendLine("No: ${data.nomorKuitansi}")
+                                    appendLine("Status: ${data.statusLabel.ifBlank { "Terverifikasi" }}")
+                                    appendLine("Tanggal: ${data.tanggal}")
+                                    appendLine("${data.pihakLabel.ifBlank { "Diterima dari" }}: ${data.namaPihak}")
+                                    appendLine("Nominal: ${Formatters.formatRupiah(data.nominal)}")
+                                    appendLine("Terbilang: ${Formatters.terbilang(data.nominal)}")
+                                    appendLine("Tujuan: ${data.tujuan}")
+                                    appendLine("Metode: ${data.metode}")
+                                    appendLine("Petugas: ${data.petugas}")
+                                    if (selectedPimpinan.isNotBlank()) appendLine("Pimpinan: $selectedPimpinan")
+                                    append("Jazakumullah khairan katsiran.")
+                                }
+                                ExportHelper.shareTextWhatsAppOrChooser(context, text, data.title)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("kuitansi_share_wa_button")
+                        ) {
+                            Text("Bagikan WA", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

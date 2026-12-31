@@ -2,6 +2,7 @@ package com.example.data.cloud
 
 import com.example.data.model.DailyQuote
 import com.example.data.model.HafalanKitab
+import com.example.data.model.JadwalMengaji
 import com.example.data.model.Kegiatan
 import com.example.data.model.KirimanUang
 import com.example.data.model.Kitab
@@ -11,6 +12,7 @@ import com.example.data.model.Pengumuman
 import com.example.data.model.PenilaianSantri
 import com.example.data.model.Perizinan
 import com.example.data.model.RekeningPesantren
+import com.example.data.model.SantriKitabMap
 import com.example.data.model.StudentBill
 import com.example.data.model.UserRole
 import org.json.JSONObject
@@ -865,6 +867,127 @@ object CloudPayloadMapper {
             catatanAdmin = json.optString("catatanAdmin"),
             batchGroupId = json.optString("batchGroupId"),
             batchTotalNominal = json.optLong("batchTotalNominal", 0L)
+        )
+    }
+
+    fun jadwalKey(j: JadwalMengaji): String {
+        val base = j.scheduleKey.ifBlank { "jdw_${j.pengajarNama.take(20)}_${j.judulJadwal.take(30)}" }
+        return sanitizeFirestoreId(base)
+    }
+
+    fun toRecord(j: JadwalMengaji, ownerUid: String, updatedBy: String): CloudOperationalRecord {
+        val key = jadwalKey(j)
+        val json = JSONObject().apply {
+            put("scheduleKey", key)
+            put("pengajarId", j.pengajarId)
+            put("pengajarNama", j.pengajarNama)
+            put("pengajarRole", j.pengajarRole.ifBlank { "USTAZ" })
+            put("judulJadwal", j.judulJadwal)
+            put("kelompokKajian", j.kelompokKajian)
+            put("kitabIdsCsv", j.kitabIdsCsv)
+            put("kitabNamesCsv", j.kitabNamesCsv)
+            put("waktuSesiJson", j.waktuSesiJson.ifBlank { "[]" })
+            put("hariAktifCsv", j.hariAktifCsv)
+            put("santriIdsCsv", j.santriIdsCsv)
+            put("santriNisCsv", j.santriNisCsv)
+            put("isActive", j.isActive)
+            put("catatan", j.catatan)
+            put("updatedAtIso", j.updatedAtIso)
+        }.toString()
+        return CloudOperationalRecord(
+            docKey = key,
+            collectionType = CloudCollections.JADWAL_MENGAJI,
+            ownerUid = ownerUid,
+            title = j.judulJadwal.take(150),
+            status = if (j.isActive) "Aktif" else "Nonaktif",
+            category = j.pengajarRole.ifBlank { "USTAZ" },
+            dateIso = j.updatedAtIso.take(10),
+            targetAudience = j.kelompokKajian.ifBlank { "Semua Pengguna" },
+            payloadJson = json,
+            updatedBy = updatedBy
+        )
+    }
+
+    fun toJadwalMengaji(rec: CloudOperationalRecord): JadwalMengaji? {
+        val json = safeJson(rec.payloadJson)
+        val judul = json.optString("judulJadwal").ifBlank { rec.title }.trim()
+        val pengajarNama = json.optString("pengajarNama").ifBlank { rec.updatedBy }.trim()
+        if (judul.isBlank() || pengajarNama.isBlank()) return null
+        return JadwalMengaji(
+            scheduleKey = json.optString("scheduleKey").ifBlank { rec.docKey },
+            pengajarId = json.optString("pengajarId"),
+            pengajarNama = pengajarNama,
+            pengajarRole = json.optString("pengajarRole").ifBlank { rec.category.ifBlank { "USTAZ" } },
+            judulJadwal = judul,
+            kelompokKajian = json.optString("kelompokKajian"),
+            kitabIdsCsv = json.optString("kitabIdsCsv"),
+            kitabNamesCsv = json.optString("kitabNamesCsv"),
+            waktuSesiJson = json.optString("waktuSesiJson").ifBlank { "[]" },
+            hariAktifCsv = json.optString("hariAktifCsv"),
+            santriIdsCsv = json.optString("santriIdsCsv"),
+            santriNisCsv = json.optString("santriNisCsv"),
+            isActive = json.optBoolean("isActive", rec.status != "Nonaktif"),
+            catatan = json.optString("catatan"),
+            updatedAtIso = json.optString("updatedAtIso").ifBlank { rec.dateIso }
+        )
+    }
+
+    fun santriKitabMapKey(m: SantriKitabMap): String =
+        sanitizeFirestoreId("skm_${m.santriNis}_${m.kitabNama.take(24)}_${m.pengajarNama.take(20)}")
+
+    fun toRecord(m: SantriKitabMap, ownerUid: String, updatedBy: String): CloudOperationalRecord {
+        val key = santriKitabMapKey(m)
+        val json = JSONObject().apply {
+            put("santriNama", m.santriNama)
+            put("santriNis", m.santriNis)
+            put("kitabId", m.kitabId)
+            put("kitabNama", m.kitabNama)
+            put("fanIlmu", m.fanIlmu)
+            put("pengajarId", m.pengajarId)
+            put("pengajarNama", m.pengajarNama)
+            put("pengajarRole", m.pengajarRole.ifBlank { "USTAZ" })
+            put("jadwalId", m.jadwalId)
+            put("isOverride", m.isOverride)
+            put("updatedAtIso", m.updatedAtIso)
+        }.toString()
+        return CloudOperationalRecord(
+            docKey = key,
+            collectionType = CloudCollections.SANTRI_KITAB_MAP,
+            ownerUid = ownerUid,
+            santriNis = m.santriNis,
+            title = "${m.santriNama} • ${m.kitabNama}".take(150),
+            status = if (m.isOverride) "Override" else "Jadwal",
+            category = m.fanIlmu.ifBlank { "Kitab" },
+            dateIso = m.updatedAtIso.take(10),
+            targetAudience = m.pengajarNama.take(80),
+            payloadJson = json,
+            updatedBy = updatedBy
+        )
+    }
+
+    fun toSantriKitabMap(
+        rec: CloudOperationalRecord,
+        resolvedSantriId: Int,
+        resolvedKitabId: Int
+    ): SantriKitabMap? {
+        val json = safeJson(rec.payloadJson)
+        val nis = json.optString("santriNis").ifBlank { rec.santriNis }.trim()
+        val kitabNama = json.optString("kitabNama").trim()
+        val pengajarNama = json.optString("pengajarNama").trim()
+        if (nis.isBlank() || kitabNama.isBlank() || pengajarNama.isBlank()) return null
+        return SantriKitabMap(
+            santriId = resolvedSantriId,
+            santriNama = json.optString("santriNama"),
+            santriNis = nis,
+            kitabId = resolvedKitabId,
+            kitabNama = kitabNama,
+            fanIlmu = json.optString("fanIlmu"),
+            pengajarId = json.optString("pengajarId"),
+            pengajarNama = pengajarNama,
+            pengajarRole = json.optString("pengajarRole").ifBlank { "USTAZ" },
+            jadwalId = json.optInt("jadwalId", 0),
+            isOverride = json.optBoolean("isOverride", true),
+            updatedAtIso = json.optString("updatedAtIso").ifBlank { rec.dateIso }
         )
     }
 

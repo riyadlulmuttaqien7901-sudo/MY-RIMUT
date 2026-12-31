@@ -36,6 +36,7 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.ReceiptPreviewData
+import com.example.ui.viewmodel.ReceiptTableRow
 import com.example.util.ExportHelper
 import com.example.util.Formatters
 
@@ -182,7 +183,28 @@ fun PembangunanScreen(vm: MainViewModel) {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TextButton(onClick = {
-                                    vm.showReceipt(ReceiptPreviewData("Kuitansi Donasi Pembangunan", d.nomorTransaksi, d.namaDonatur, Formatters.formatDateId(d.tanggal), d.nominal, "${d.projectNama} — ${d.peruntukan}", d.metode, d.petugas, "Dana terikat khusus program ${d.projectNama}"))
+                                    vm.showReceipt(
+                                        ReceiptPreviewData(
+                                            title = "Kuitansi Donasi Pembangunan",
+                                            nomorKuitansi = d.nomorTransaksi,
+                                            namaPihak = d.namaDonatur,
+                                            tanggal = Formatters.formatDateId(d.tanggal),
+                                            nominal = d.nominal,
+                                            tujuan = "${d.projectNama} — ${d.peruntukan}",
+                                            metode = d.metode,
+                                            petugas = d.petugas,
+                                            note = "Dana terikat khusus program ${d.projectNama}",
+                                            tableRows = listOf(
+                                                ReceiptTableRow(
+                                                    item = d.projectNama,
+                                                    keterangan = "${d.jenisDonatur} • ${d.peruntukan}",
+                                                    jumlah = d.nominal
+                                                )
+                                            ),
+                                            statusLabel = "Diterima",
+                                            pihakLabel = "Nama Donatur"
+                                        )
+                                    )
                                 }, contentPadding = PaddingValues(0.dp)) { Text("Lihat & Bagikan Kuitansi") }
                                 if (canDelete) {
                                     TextButton(onClick = { deleteDonationTarget = d }, modifier = Modifier.testTag("delete_donation_${d.id}")) {
@@ -209,7 +231,7 @@ fun PembangunanScreen(vm: MainViewModel) {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (e.disetujuiPimpinan) {
                                         StatusPill("Disetujui Pimpinan", StatusSuccessBg, StatusSuccess)
                                     } else {
@@ -219,11 +241,45 @@ fun PembangunanScreen(vm: MainViewModel) {
                                         }
                                     }
                                 }
-                                if (canDelete) {
-                                    TextButton(onClick = { deleteExpenseTarget = e }, modifier = Modifier.testTag("delete_expense_${e.id}")) {
-                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = StatusDanger, modifier = Modifier.size(18.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = {
+                                            vm.showReceipt(
+                                                ReceiptPreviewData(
+                                                    title = "Kwitansi Belanja Pembangunan",
+                                                    nomorKuitansi = e.nomorTransaksi.ifBlank { "DEV-EXP-${e.id}" },
+                                                    namaPihak = e.vendor.ifBlank { "Vendor Pembangunan" },
+                                                    tanggal = Formatters.formatDateId(e.tanggal),
+                                                    nominal = e.nominal,
+                                                    tujuan = "${e.projectNama} — ${e.kategori}",
+                                                    metode = e.metode.ifBlank { "Kas Pembangunan" },
+                                                    petugas = e.petugas.ifBlank { "Admin Terpadu" },
+                                                    note = e.catatan.ifBlank { e.uraian },
+                                                    tableRows = listOf(
+                                                        ReceiptTableRow(
+                                                            item = e.kategori,
+                                                            keterangan = "[${e.projectNama}] ${e.uraian}",
+                                                            jumlah = e.nominal
+                                                        )
+                                                    ),
+                                                    statusLabel = if (e.disetujuiPimpinan) "Disetujui Pimpinan" else "Menunggu Persetujuan",
+                                                    pihakLabel = "Dibayarkan Kepada"
+                                                )
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("receipt_expense_${e.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Hapus", color = StatusDanger)
+                                        Text("Kwitansi PDF", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (canDelete) {
+                                        TextButton(onClick = { deleteExpenseTarget = e }, modifier = Modifier.testTag("delete_expense_${e.id}")) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = StatusDanger, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Hapus", color = StatusDanger)
+                                        }
                                     }
                                 }
                             }

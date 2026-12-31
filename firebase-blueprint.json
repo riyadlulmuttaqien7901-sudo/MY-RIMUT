@@ -154,6 +154,34 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["kodeUstaz", "namaLengkap", "kelompokKajian", "isActive", "visibility", "updatedAt"]
+    },
+    "PesantrenConfig": {
+      "title": "PesantrenConfig",
+      "description": "Shared Pesantren configuration storing primary registered Pimpinan signer for PDF Kwitansi & Raport.",
+      "type": "object",
+      "properties": {
+        "primaryPimpinanUid": { "type": "string" },
+        "primaryPimpinanName": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["primaryPimpinanUid", "primaryPimpinanName", "updatedAt"]
+    },
+    "CloudOperationalRecord": {
+      "title": "CloudOperationalRecord",
+      "description": "Lightweight structured envelope for operational cloud sync collections including jadwal_mengaji_cloud and santri_kitab_map_cloud.",
+      "type": "object",
+      "properties": {
+        "docKey": { "type": "string" },
+        "collectionType": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "title": { "type": "string" },
+        "status": { "type": "string" },
+        "category": { "type": "string" },
+        "payloadJson": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docKey", "collectionType", "payloadJson", "updatedAt"]
     }
   },
   "firestore": {
@@ -189,9 +217,21 @@
       "schema": { "$ref": "#/entities/CloudUstazProfile" },
       "description": "Approved Ustaz directory synced for santri binaan & class assignment."
     },
+    "/app_meta/pesantren_config": {
+      "schema": { "$ref": "#/entities/PesantrenConfig" },
+      "description": "Primary registered Pimpinan signer metadata for PDF Kwitansi & Raport."
+    },
     "/app_meta/{metaId}": {
       "schema": { "$ref": "#/entities/AppMetaConfig" },
       "description": "Developer & Google AI Studio sync metadata."
+    },
+    "/jadwal_mengaji_cloud/{docId}": {
+      "schema": { "$ref": "#/entities/CloudOperationalRecord" },
+      "description": "Teaching schedules mapping Ustaz/Pimpinan to multiple kits, sessions, and santri."
+    },
+    "/santri_kitab_map_cloud/{docId}": {
+      "schema": { "$ref": "#/entities/CloudOperationalRecord" },
+      "description": "Per-santri kitab-to-teacher mapping overrides."
     }
   }
 }

@@ -281,6 +281,16 @@ data class CloudWorkspaceConfig(
 
 @Keep
 @IgnoreExtraProperties
+data class CloudPesantrenConfig(
+    @DocumentId val id: String = "",
+    val primaryPimpinanUid: String = "",
+    val primaryPimpinanName: String = "",
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class CloudOperationalRecord(
     @DocumentId val id: String = "",
     val docKey: String = "",
@@ -328,6 +338,8 @@ object CloudCollections {
     const val DEV_DONATIONS = "dev_donations_cloud"
     const val DEV_EXPENSES = "dev_expenses_cloud"
     const val ABSENSI = "absensi_cloud"
+    const val JADWAL_MENGAJI = "jadwal_mengaji_cloud"
+    const val SANTRI_KITAB_MAP = "santri_kitab_map_cloud"
     const val PERIZINAN = "perizinan_cloud"
     const val PEMBINAAN = "pembinaan_cloud"
     const val KITAB = "kitab_cloud"

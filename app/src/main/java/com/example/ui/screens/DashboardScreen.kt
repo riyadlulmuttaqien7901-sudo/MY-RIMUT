@@ -80,6 +80,7 @@ fun DashboardScreen(
     val penilaianList by vm.penilaianList.collectAsStateWithLifecycle()
     val cloudUsers by vm.cloudUsers.collectAsStateWithLifecycle()
     val localUsers by vm.users.collectAsStateWithLifecycle()
+    val primaryPimpinanName by vm.primaryPimpinanName.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var raporTargetChild by remember { mutableStateOf<Santri?>(null) }
     val raporPdfLauncher = rememberLauncherForActivityResult(
@@ -123,7 +124,8 @@ fun DashboardScreen(
                     ),
                     "Sisa Tagihan" to Formatters.formatRupiah(sBills.sumOf { (it.nominal - it.terbayar).coerceAtLeast(0L) })
                 ),
-                ttl = ttlText
+                ttl = ttlText,
+                pimpinanName = primaryPimpinanName
             )
             vm.showMessage(if (ok) "Rapor PDF ${s.namaLengkap} berhasil disimpan." else "Gagal membuat Rapor PDF.")
             raporTargetChild = null
@@ -469,8 +471,8 @@ fun DashboardScreen(
             item {
                 Surface(shape = RoundedCornerShape(14.dp), color = StatusInfoBg, modifier = Modifier.fillMaxWidth()) {
                     Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.Visibility, contentDescription = null, tint = StatusInfo, modifier = Modifier.size(18.dp))
-                        Text("Mode Kontrol Pimpinan: Anda dapat memantau seluruh laporan, progres, dan bukti transaksi tanpa mengubah data.", style = MaterialTheme.typography.labelSmall, color = StatusInfo)
+                        Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = StatusInfo, modifier = Modifier.size(18.dp))
+                        Text("Peran Pimpinan: akses penuh mengajar (binaan opsional), jadwal mengaji, pengesahan, dan kontrol laporan keuangan pesantren.", style = MaterialTheme.typography.labelSmall, color = StatusInfo)
                     }
                 }
             }
@@ -984,6 +986,7 @@ fun DashboardScreen(
                     QuickShortcut("Perizinan", Icons.Outlined.Badge, StatusInfo, AppRoute.PERIZINAN),
                     if (RoleAccess.canViewPembinaan(role)) QuickShortcut("Pembinaan", Icons.Outlined.Gavel, StatusWarning, AppRoute.PEMBINAAN) else null,
                     QuickShortcut("Kitab Kuning", Icons.Outlined.MenuBook, Emerald700, AppRoute.KITAB_KUNING),
+                    if (RoleAccess.canManageJadwalMengaji(role)) QuickShortcut("Jadwal Mengaji", Icons.Outlined.EventNote, Emerald800, AppRoute.JADWAL_MENGAJI) else null,
                     QuickShortcut("Absensi", Icons.Outlined.FactCheck, Emerald600, AppRoute.ABSENSI),
                     if (RoleAccess.canViewAlumni(role)) QuickShortcut("Alumni", Icons.Outlined.WorkspacePremium, StatusInfo, AppRoute.ALUMNI) else null,
                     if (RoleAccess.canViewJamaah(role)) QuickShortcut("Jama'ah", Icons.Outlined.Diversity3, Emerald600, AppRoute.JAMAAH) else null,
