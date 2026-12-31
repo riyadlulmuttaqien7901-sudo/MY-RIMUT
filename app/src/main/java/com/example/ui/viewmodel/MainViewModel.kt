@@ -15,6 +15,7 @@ import com.example.receiver.PerizinanReminderReceiver
 import com.example.util.AppUpdateHelper
 import com.example.util.Formatters
 import com.example.util.NotificationHelper
+import com.example.util.PrayerTimeCalculator
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -186,8 +187,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val savedOffset = prefs.googleTimeOffsetMs.first()
             Formatters.setServerTimeOffsetMs(savedOffset)
+            val savedUserId = prefs.readActiveUserId().let { if (it > 0) it else 0 }
+            val currentSettings = prefs.observePrayerSettings(savedUserId).first()
+            AdzanAlarmReceiver.scheduleForUser(app, currentSettings)
             // Automatically synchronize Google time, Hijri date, and online prayer times on launch
-            val currentSettings = prefs.observePrayerSettings(_currentUser.value?.id ?: 0).first()
             syncOnlineTimeAndPrayer(silent = true, overrideSettings = currentSettings)
         }
     }
@@ -220,6 +223,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { user ->
                     _currentUser.value = user
                     prefs.setActiveUserId(user.id)
+                    val userPrayer = prefs.observePrayerSettings(user.id).first()
+                    AdzanAlarmReceiver.scheduleForUser(app, userPrayer)
                     showMessage("Selamat datang, ${user.fullName}")
                 }
                 .onFailure { err ->
@@ -243,6 +248,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val syncedLocal = repo.syncCloudUserToLocal(profile, lookups)
                 _currentUser.value = syncedLocal
                 prefs.setActiveUserId(syncedLocal.id)
+                val userPrayer = prefs.observePrayerSettings(syncedLocal.id).first()
+                AdzanAlarmReceiver.scheduleForUser(app, userPrayer)
             }
         }
 
@@ -308,13 +315,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (remote != null) {
                             val localUserId = _currentUser.value?.id ?: 0
                             val cur = prefs.observePrayerSettings(localUserId).first()
-                            val merged = cur.copy(
+                            val remoteLat = remote.latitude
+                            val remoteLng = remote.longitude
+                            val remoteTz = remote.timezoneId.ifBlank { cur.timezoneId }
+                            val resolvedTz = PrayerTimeCalculator.resolveTimezoneId(remoteLat, remoteLng, remoteTz)
+                            val regionOrMethodChanged =
+                                remote.province.ifBlank { cur.province } != cur.province ||
+                                    remote.city.ifBlank { cur.city } != cur.city ||
+                                    remote.district.ifBlank { cur.district } != cur.district ||
+                                    kotlin.math.abs(remoteLat - cur.latitude) > 0.0001 ||
+                                    kotlin.math.abs(remoteLng - cur.longitude) > 0.0001 ||
+                                    resolvedTz != cur.timezoneId ||
+                                    remote.calculationMethod.ifBlank { cur.calculationMethod } != cur.calculationMethod ||
+                                    remote.asrMethod.ifBlank { cur.asrMethod } != cur.asrMethod
+                            val alarmChanged =
+                                remote.soundMode.ifBlank { cur.soundMode } != cur.soundMode ||
+                                    remote.reminderMinutes.coerceIn(0, 60) != cur.reminderMinutes ||
+                                    remote.alarmSubuh != cur.alarmSubuh ||
+                                    remote.alarmDzuhur != cur.alarmDzuhur ||
+                                    remote.alarmAshar != cur.alarmAshar ||
+                                    remote.alarmMaghrib != cur.alarmMaghrib ||
+                                    remote.alarmIsya != cur.alarmIsya ||
+                                    remote.customAdzanName.ifBlank { cur.customAdzanName } != cur.customAdzanName ||
+                                    remote.hijriAdjustment.coerceIn(-2, 2) != cur.hijriAdjustment ||
+                                    remote.hijriAutoMaghrib != cur.hijriAutoMaghrib
+                            val mergedBase = cur.copy(
                                 province = remote.province.ifBlank { cur.province },
                                 city = remote.city.ifBlank { cur.city },
                                 district = remote.district.ifBlank { cur.district },
-                                latitude = remote.latitude,
-                                longitude = remote.longitude,
-                                timezoneId = remote.timezoneId.ifBlank { cur.timezoneId },
+                                latitude = remoteLat,
+                                longitude = remoteLng,
+                                timezoneId = resolvedTz,
                                 calculationMethod = remote.calculationMethod.ifBlank { cur.calculationMethod },
                                 asrMethod = remote.asrMethod.ifBlank { cur.asrMethod },
                                 hijriAdjustment = remote.hijriAdjustment.coerceIn(-2, 2),
@@ -329,9 +360,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 customAdzanName = remote.customAdzanName.ifBlank { cur.customAdzanName },
                                 lastCloudPrayerSync = Formatters.nowTimestampLabel()
                             )
-                            if (merged.city != cur.city || merged.soundMode != cur.soundMode || merged.calculationMethod != cur.calculationMethod || merged.reminderMinutes != cur.reminderMinutes || merged.alarmSubuh != cur.alarmSubuh || merged.alarmDzuhur != cur.alarmDzuhur || merged.alarmAshar != cur.alarmAshar || merged.alarmMaghrib != cur.alarmMaghrib || merged.alarmIsya != cur.alarmIsya || merged.customAdzanName != cur.customAdzanName) {
+                            val merged = if (regionOrMethodChanged) {
+                                mergedBase.copy(
+                                    syncedPrayerDateIso = "",
+                                    syncedImsak = "",
+                                    syncedSubuh = "",
+                                    syncedTerbit = "",
+                                    syncedDzuhur = "",
+                                    syncedAshar = "",
+                                    syncedMaghrib = "",
+                                    syncedIsya = "",
+                                    prayerSource = "Kalkulasi Astronomis"
+                                )
+                            } else {
+                                mergedBase
+                            }
+                            if (regionOrMethodChanged || alarmChanged) {
                                 prefs.savePrayerSettings(localUserId, merged)
                                 AdzanAlarmReceiver.scheduleForUser(app, merged)
+                                if (regionOrMethodChanged) {
+                                    syncOnlineTimeAndPrayer(silent = true, overrideSettings = merged)
+                                }
                             }
                         }
                     }
@@ -1868,7 +1917,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updatePrayerSettings(newSettings: PersonalPrayerSettings, autoSyncOnline: Boolean = false, syncToCloud: Boolean = true) {
         viewModelScope.launch {
             val uid = _currentUser.value?.id ?: 0
-            val stamped = newSettings.copy(lastUpdatedLabel = Formatters.nowTimestampLabel())
+            val prev = prefs.observePrayerSettings(uid).first()
+            val resolvedTz = PrayerTimeCalculator.resolveTimezoneId(
+                newSettings.latitude,
+                newSettings.longitude,
+                newSettings.timezoneId
+            )
+            val regionOrMethodChanged =
+                newSettings.city != prev.city ||
+                    newSettings.province != prev.province ||
+                    kotlin.math.abs(newSettings.latitude - prev.latitude) > 0.0001 ||
+                    kotlin.math.abs(newSettings.longitude - prev.longitude) > 0.0001 ||
+                    resolvedTz != prev.timezoneId ||
+                    newSettings.calculationMethod != prev.calculationMethod ||
+                    newSettings.asrMethod != prev.asrMethod ||
+                    newSettings.offsetSubuh != prev.offsetSubuh ||
+                    newSettings.offsetDzuhur != prev.offsetDzuhur ||
+                    newSettings.offsetAshar != prev.offsetAshar ||
+                    newSettings.offsetMaghrib != prev.offsetMaghrib ||
+                    newSettings.offsetIsya != prev.offsetIsya
+            val cleaned = if (regionOrMethodChanged) {
+                newSettings.copy(
+                    timezoneId = resolvedTz,
+                    syncedPrayerDateIso = "",
+                    syncedImsak = "",
+                    syncedSubuh = "",
+                    syncedTerbit = "",
+                    syncedDzuhur = "",
+                    syncedAshar = "",
+                    syncedMaghrib = "",
+                    syncedIsya = "",
+                    prayerSource = "Kalkulasi Astronomis"
+                )
+            } else {
+                newSettings.copy(timezoneId = resolvedTz)
+            }
+            val stamped = cleaned.copy(lastUpdatedLabel = Formatters.nowTimestampLabel())
             prefs.savePrayerSettings(uid, stamped)
             AdzanAlarmReceiver.scheduleForUser(app, stamped)
             if (syncToCloud && _cloudProfile.value != null) {
@@ -1954,20 +2038,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val timings = result.prayerTimings
                 val hijri = result.hijri
-                val updated = base.copy(
+                val latest = prefs.observePrayerSettings(uid).first()
+                val sameRegion =
+                    latest.city == base.city &&
+                        kotlin.math.abs(latest.latitude - base.latitude) <= 0.0001 &&
+                        kotlin.math.abs(latest.longitude - base.longitude) <= 0.0001 &&
+                        latest.timezoneId == base.timezoneId &&
+                        latest.calculationMethod == base.calculationMethod &&
+                        latest.asrMethod == base.asrMethod
+                if (!sameRegion) {
+                    return@launch
+                }
+                val updated = latest.copy(
                     googleTimeSynced = result.googleTimeSynced,
-                    syncedHijriDate = hijri?.formatted ?: base.syncedHijriDate,
-                    syncedHijriBaseIso = if (hijri != null) result.hijriBaseIso else base.syncedHijriBaseIso,
-                    hijriSource = hijri?.source ?: base.hijriSource,
-                    syncedPrayerDateIso = timings?.dateIso ?: base.syncedPrayerDateIso,
-                    syncedImsak = timings?.imsak ?: base.syncedImsak,
-                    syncedSubuh = timings?.subuh ?: base.syncedSubuh,
-                    syncedTerbit = timings?.terbit ?: base.syncedTerbit,
-                    syncedDzuhur = timings?.dzuhur ?: base.syncedDzuhur,
-                    syncedAshar = timings?.ashar ?: base.syncedAshar,
-                    syncedMaghrib = timings?.maghrib ?: base.syncedMaghrib,
-                    syncedIsya = timings?.isya ?: base.syncedIsya,
-                    prayerSource = if (timings != null) result.prayerSource else base.prayerSource,
+                    syncedHijriDate = hijri?.formatted ?: latest.syncedHijriDate,
+                    syncedHijriBaseIso = if (hijri != null) result.hijriBaseIso else latest.syncedHijriBaseIso,
+                    hijriSource = hijri?.source ?: latest.hijriSource,
+                    syncedPrayerDateIso = timings?.dateIso ?: latest.syncedPrayerDateIso,
+                    syncedImsak = timings?.imsak ?: latest.syncedImsak,
+                    syncedSubuh = timings?.subuh ?: latest.syncedSubuh,
+                    syncedTerbit = timings?.terbit ?: latest.syncedTerbit,
+                    syncedDzuhur = timings?.dzuhur ?: latest.syncedDzuhur,
+                    syncedAshar = timings?.ashar ?: latest.syncedAshar,
+                    syncedMaghrib = timings?.maghrib ?: latest.syncedMaghrib,
+                    syncedIsya = timings?.isya ?: latest.syncedIsya,
+                    prayerSource = if (timings != null) result.prayerSource else latest.prayerSource,
                     lastUpdatedLabel = result.syncedAtLabel
                 )
                 prefs.savePrayerSettings(uid, updated)

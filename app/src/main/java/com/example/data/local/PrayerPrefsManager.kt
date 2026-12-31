@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.myRimutDataStore: DataStore<Preferences> by preferencesDataStore(name = "my_rimut_prefs")
@@ -36,6 +37,7 @@ data class PersonalPrayerSettings(
     val alarmMaghrib: Boolean = true,
     val alarmIsya: Boolean = true,
     val reminderMinutes: Int = 10, // 0, 5, 10, 15
+    val autoStopMinutes: Int = 3, // 0 = sampai selesai, 1/2/3/5 = mati otomatis setelah N menit
     val soundMode: String = "ADZAN_MAKKAH", // ADZAN_MAKKAH / ADZAN_MADINAH / ADZAN_SUBUH / ADZAN_DEFAULT / PENGINGAT_SINGKAT / SENYAP / CUSTOM_AUDIO
     val customAdzanUri: String = "",
     val customAdzanName: String = "",
@@ -98,6 +100,7 @@ class PrayerPrefsManager(private val context: Context) {
                 alarmMaghrib = prefs[booleanPreferencesKey("${p}al_maghrib")] ?: true,
                 alarmIsya = prefs[booleanPreferencesKey("${p}al_isya")] ?: true,
                 reminderMinutes = prefs[intPreferencesKey("${p}rem_min")] ?: 10,
+                autoStopMinutes = (prefs[intPreferencesKey("${p}auto_stop_min")] ?: 3).coerceIn(0, 15),
                 soundMode = prefs[stringPreferencesKey("${p}sound")] ?: "ADZAN_MAKKAH",
                 customAdzanUri = prefs[stringPreferencesKey("${p}custom_adzan_uri")] ?: "",
                 customAdzanName = prefs[stringPreferencesKey("${p}custom_adzan_name")] ?: "",
@@ -146,6 +149,7 @@ class PrayerPrefsManager(private val context: Context) {
             prefs[booleanPreferencesKey("${p}al_maghrib")] = s.alarmMaghrib
             prefs[booleanPreferencesKey("${p}al_isya")] = s.alarmIsya
             prefs[intPreferencesKey("${p}rem_min")] = s.reminderMinutes
+            prefs[intPreferencesKey("${p}auto_stop_min")] = s.autoStopMinutes.coerceIn(0, 15)
             prefs[stringPreferencesKey("${p}sound")] = s.soundMode
             prefs[stringPreferencesKey("${p}custom_adzan_uri")] = s.customAdzanUri
             prefs[stringPreferencesKey("${p}custom_adzan_name")] = s.customAdzanName
@@ -192,6 +196,10 @@ class PrayerPrefsManager(private val context: Context) {
             darkMode = prefs[booleanPreferencesKey("dark_mode")] ?: false
         )
     }
+
+    suspend fun readActiveUserId(): Int = context.myRimutDataStore.data.map { prefs ->
+        prefs[intPreferencesKey("active_user_id")] ?: -1
+    }.first()
 
     suspend fun setActiveUserId(id: Int) {
         context.myRimutDataStore.edit { it[intPreferencesKey("active_user_id")] = id }

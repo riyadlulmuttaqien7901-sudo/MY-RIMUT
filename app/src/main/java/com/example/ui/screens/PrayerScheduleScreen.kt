@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,11 +31,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.IndonesianCities
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
+import com.example.receiver.AdzanAlarmReceiver
 import com.example.receiver.AdzanPlaybackService
 import com.example.util.AdzanAudioHelper
 import com.example.util.AdzanToneOptions
@@ -57,6 +63,36 @@ fun PrayerScheduleScreen(vm: MainViewModel) {
     val settings by vm.prayerSettings.collectAsStateWithLifecycle()
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val isSyncing by vm.isSyncingTimePrayer.collectAsStateWithLifecycle()
+    val activeAdzanPrayer by AdzanPlaybackService.activePrayerName.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun checkNotifPerm(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    fun checkBatteryUnrestricted(): Boolean = runCatching {
+        val pm = context.getSystemService(PowerManager::class.java)
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }.getOrDefault(false)
+
+    var hasNotifPerm by remember { mutableStateOf(checkNotifPerm()) }
+    var hasExactAlarmPerm by remember { mutableStateOf(AdzanAlarmReceiver.canScheduleExactAlarms(context)) }
+    var isBatteryUnrestricted by remember { mutableStateOf(checkBatteryUnrestricted()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPerm = checkNotifPerm()
+                hasExactAlarmPerm = AdzanAlarmReceiver.canScheduleExactAlarms(context)
+                isBatteryUnrestricted = checkBatteryUnrestricted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            AdzanAudioHelper.stopPreview()
+        }
+    }
 
     var tab by remember { mutableStateOf(0) }
     var showCityPicker by remember { mutableStateOf(false) }
@@ -67,10 +103,6 @@ fun PrayerScheduleScreen(vm: MainViewModel) {
     val todaySchedule = remember(settings) { PrayerTimeCalculator.calculate(settings) }
     val weeklySchedule = remember(settings) { PrayerTimeCalculator.calculateNextDays(settings, 7) }
     var nextPrayer by remember(settings) { mutableStateOf(PrayerTimeCalculator.getNextPrayerAndCountdown(settings)) }
-
-    DisposableEffect(Unit) {
-        onDispose { AdzanAudioHelper.stopPreview() }
-    }
     var hijriInfo by remember(settings, todaySchedule) {
         mutableStateOf(Formatters.resolveHijriDisplay(settings, todaySchedule.maghrib))
     }
@@ -103,7 +135,7 @@ fun PrayerScheduleScreen(vm: MainViewModel) {
                     )
                 }
             }
-            val tzId = TimeZone.getDefault().id
+            val tzId = PrayerTimeCalculator.resolveTimezoneId(lat, lng, TimeZone.getDefault().id)
             vm.updatePrayerSettings(
                 settings.copy(
                     locationMode = "AUTO",
@@ -193,6 +225,7 @@ fun PrayerScheduleScreen(vm: MainViewModel) {
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasNotifPerm = granted
         vm.showMessage(if (granted) "Notifikasi pengingat adzan diaktifkan." else "Izin notifikasi belum diberikan.")
     }
 
@@ -225,6 +258,58 @@ fun PrayerScheduleScreen(vm: MainViewModel) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Active Adzan Stop Banner (shown immediately whenever AdzanPlaybackService is playing)
+        if (activeAdzanPrayer != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.NotificationsActive,
+                            contentDescription = "Adzan sedang berbunyi",
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Adzan $activeAdzanPrayer sedang berbunyi",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                if (settings.autoStopMinutes > 0) "Akan berhenti otomatis dalam ${settings.autoStopMinutes} menit"
+                                else "Ketuk tombol untuk menghentikan suara",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                AdzanAudioHelper.stopPreview()
+                                AdzanPlaybackService.stopAdzan(context)
+                                isPreviewPlaying = false
+                                vm.showMessage("Suara adzan dihentikan.")
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("btn_stop_active_adzan_banner")
+                        ) {
+                            Text("Hentikan")
+                        }
+                    }
+                }
+            }
+        }
+
         // Hero Next Prayer Card
         item {
             Surface(
@@ -473,17 +558,125 @@ fun PrayerScheduleScreen(vm: MainViewModel) {
             }
             2 -> {
                 item {
+                    val nextAlarmText = remember(settings) { AdzanAlarmReceiver.nextScheduledSummary(settings) }
+                    ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.AlarmOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("Kesiapan Alarm Latar Belakang", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            }
+                            Text(
+                                if (nextAlarmText != null) "Alarm berikutnya: $nextAlarmText"
+                                else "Belum ada alarm sholat yang diaktifkan.",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = if (nextAlarmText != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Agar adzan tetap berbunyi saat layar mati atau aplikasi ditutup, pastikan ketiga izin berikut aktif.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Izin Notifikasi", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            if (hasNotifPerm) "Aktif" else "Belum diizinkan",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (hasNotifPerm) Emerald700 else MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (!hasNotifPerm) {
+                                        FilledTonalButton(
+                                            onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("btn_perm_notif")
+                                        ) { Text("Aktifkan") }
+                                    } else {
+                                        Icon(Icons.Outlined.CheckCircle, contentDescription = "Izin notifikasi aktif", tint = Emerald700)
+                                    }
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Alarm Tepat Waktu", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            if (hasExactAlarmPerm) "Aktif (tepat menit adzan)" else "Belum aktif — alarm bisa telat saat hemat daya",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (hasExactAlarmPerm) Emerald700 else MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (!hasExactAlarmPerm) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                runCatching {
+                                                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                        data = Uri.parse("package:${context.packageName}")
+                                                    }
+                                                    context.startActivity(intent)
+                                                }.onFailure {
+                                                    vm.showMessage("Buka Pengaturan > Aplikasi > MY RIMUT > Alarm & Pengingat.")
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("btn_perm_exact_alarm")
+                                        ) { Text("Atur") }
+                                    } else {
+                                        Icon(Icons.Outlined.CheckCircle, contentDescription = "Izin alarm tepat waktu aktif", tint = Emerald700)
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Optimasi Baterai", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (isBatteryUnrestricted) "Tidak dibatasi (direkomendasikan)" else "Dibatasi sistem — pilih 'Tidak Dibatasi'",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isBatteryUnrestricted) Emerald700 else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                        }.onFailure {
+                                            vm.showMessage("Buka Pengaturan > Baterai > MY RIMUT > Tidak Dibatasi.")
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("btn_perm_battery")
+                                ) { Text(if (isBatteryUnrestricted) "Kelola" else "Atur") }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    AdzanAlarmReceiver.scheduleForUser(context, settings)
+                                    vm.showMessage("Alarm adzan dijadwalkan ulang untuk ${settings.city}.")
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("btn_reschedule_adzan")
+                            ) {
+                                Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Jadwalkan Ulang Alarm Daerah Ini")
+                            }
+                        }
+                    }
+                }
+                item {
                     ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Pengingat Alarm Sholat Personal", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text("Setiap pengguna memiliki pengaturan alarm tersendiri mengikuti jadwal kotanya (${settings.city}).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                OutlinedButton(onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Outlined.Notifications, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Aktifkan Izin Notifikasi Android")
-                                }
-                            }
                             AlarmToggleRow("Alarm Subuh (${todaySchedule.subuh})", settings.alarmSubuh) { vm.updatePrayerSettings(settings.copy(alarmSubuh = it)) }
                             AlarmToggleRow("Alarm Dzuhur (${todaySchedule.dzuhur})", settings.alarmDzuhur) { vm.updatePrayerSettings(settings.copy(alarmDzuhur = it)) }
                             AlarmToggleRow("Alarm Ashar (${todaySchedule.ashar})", settings.alarmAshar) { vm.updatePrayerSettings(settings.copy(alarmAshar = it)) }
@@ -508,7 +701,24 @@ fun PrayerScheduleScreen(vm: MainViewModel) {
                                         selected = settings.reminderMinutes == m,
                                         onClick = { vm.updatePrayerSettings(settings.copy(reminderMinutes = m)) },
                                         label = { Text(label) },
-                                        modifier = Modifier.testTag("chip_rem_$m")
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("chip_rem_$m")
+                                    )
+                                }
+                            }
+                            HorizontalDivider()
+                            Text("Matikan Otomatis Suara Adzan", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Atur batas durasi agar adzan berhenti otomatis meskipun pengguna belum menekan tombol hentikan. Anda tetap bisa mematikan kapan saja dari notifikasi atau geser notifikasi.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(listOf(1 to "1 Menit", 2 to "2 Menit", 3 to "3 Menit", 5 to "5 Menit", 0 to "Sampai Selesai")) { (m, label) ->
+                                    FilterChip(
+                                        selected = settings.autoStopMinutes == m,
+                                        onClick = { vm.updatePrayerSettings(settings.copy(autoStopMinutes = m), syncToCloud = false) },
+                                        label = { Text(label) },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("chip_autostop_$m")
                                     )
                                 }
                             }

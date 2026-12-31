@@ -26,9 +26,11 @@ object PrayerTimeCalculator {
 
     fun calculate(
         settings: PersonalPrayerSettings,
-        calendar: Calendar = Formatters.nowCalendar(TimeZone.getTimeZone(settings.timezoneId))
+        calendar: Calendar = Formatters.nowCalendar(
+            TimeZone.getTimeZone(resolveTimezoneId(settings.latitude, settings.longitude, settings.timezoneId))
+        )
     ): PrayerScheduleDay {
-        val tz = TimeZone.getTimeZone(settings.timezoneId)
+        val tz = TimeZone.getTimeZone(resolveTimezoneId(settings.latitude, settings.longitude, settings.timezoneId))
         val cal = Calendar.getInstance(tz).apply { timeInMillis = calendar.timeInMillis }
         val year = cal.get(Calendar.YEAR)
         val month = cal.get(Calendar.MONTH) + 1
@@ -126,7 +128,7 @@ object PrayerTimeCalculator {
     }
 
     fun calculateNextDays(settings: PersonalPrayerSettings, days: Int = 7): List<PrayerScheduleDay> {
-        val tz = TimeZone.getTimeZone(settings.timezoneId)
+        val tz = TimeZone.getTimeZone(resolveTimezoneId(settings.latitude, settings.longitude, settings.timezoneId))
         val base = Formatters.nowCalendar(tz)
         return (0 until days).map { offset ->
             val cal = Calendar.getInstance(tz).apply {
@@ -137,26 +139,57 @@ object PrayerTimeCalculator {
         }
     }
 
+    fun resolveTimezoneId(lat: Double, lng: Double, fallbackTzId: String): String {
+        val cleaned = fallbackTzId.trim()
+        val isIndonesia = lat in -11.5..6.5 && lng in 94.5..141.5
+        if (isIndonesia) {
+            val expectedTz = when {
+                lng < 114.5 -> "Asia/Jakarta"
+                lng < 125.0 -> "Asia/Makassar"
+                else -> "Asia/Jayapura"
+            }
+            val expectedOffsetHours = when (expectedTz) {
+                "Asia/Jakarta" -> 7
+                "Asia/Makassar" -> 8
+                else -> 9
+            }
+            if (cleaned.isNotBlank() && !cleaned.equals("UTC", true) && !cleaned.equals("GMT", true)) {
+                val deviceOffsetHours = TimeZone.getTimeZone(cleaned).rawOffset / 3_600_000
+                if (deviceOffsetHours == expectedOffsetHours) return cleaned
+            }
+            return expectedTz
+        }
+        if (cleaned.isBlank() || cleaned.equals("UTC", true) || cleaned.equals("GMT", true)) {
+            val estOffset = (lng / 15.0).roundToInt().coerceIn(-12, 14)
+            return if (estOffset >= 0) "GMT+$estOffset" else "GMT$estOffset"
+        }
+        return cleaned
+    }
+
     fun getNextPrayerAndCountdown(settings: PersonalPrayerSettings): Triple<String, String, String> {
-        val tz = TimeZone.getTimeZone(settings.timezoneId)
+        val tz = TimeZone.getTimeZone(resolveTimezoneId(settings.latitude, settings.longitude, settings.timezoneId))
         val now = Formatters.nowCalendar(tz)
         val schedule = calculate(settings, now)
         val nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         val nowSec = now.get(Calendar.SECOND)
 
         val next = schedule.timesMinutes.firstOrNull { it.second > nowMinutes }
-        val (name, diffMinutes) = if (next != null) {
-            next.first to (next.second - nowMinutes)
+        val (name, diffMinutes, timeText) = if (next != null) {
+            Triple(next.first, next.second - nowMinutes, formatMinutes(next.second))
         } else {
-            val subuh = schedule.timesMinutes.first()
-            subuh.first to ((24 * 60 - nowMinutes) + subuh.second)
+            val tomorrow = Calendar.getInstance(tz).apply {
+                timeInMillis = now.timeInMillis
+                add(Calendar.DAY_OF_MONTH, 1)
+            }
+            val tomorrowSchedule = calculate(settings, tomorrow)
+            val subuh = tomorrowSchedule.timesMinutes.first()
+            Triple(subuh.first, (24 * 60 - nowMinutes) + subuh.second, formatMinutes(subuh.second))
         }
 
         val totalSec = (diffMinutes * 60 - nowSec).coerceAtLeast(0)
         val h = totalSec / 3600
         val m = (totalSec % 3600) / 60
         val s = totalSec % 60
-        val timeText = schedule.timesMinutes.firstOrNull { it.first == name }?.let { formatMinutes(it.second) } ?: "--:--"
         val countdown = String.format("%02d:%02d:%02d", h, m, s)
         return Triple(name, timeText, countdown)
     }
