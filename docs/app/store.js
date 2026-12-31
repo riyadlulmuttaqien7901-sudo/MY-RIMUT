@@ -145,10 +145,34 @@ function attachApprovedListeners(uid, profile) {
   const publicCols = [COLS.PENGUMUMAN, COLS.KEGIATAN, COLS.QUOTES, COLS.ARTICLES, COLS.KITAB, COLS.MATERI, COLS.REKENING, COLS.DEV_PROJ, COLS.DEV_DON];
   publicCols.forEach((c) => watchCol(c, collection(db, c)));
 
-  // Directories
-  watchCol('alumni', collection(db, 'alumni_cloud'), (items) => { state.alumni = items; });
-  watchCol('jamaah', collection(db, 'jamaah_cloud'), (items) => { state.jamaah = items; });
-  watchCol('ustaz', collection(db, 'ustaz_cloud'), (items) => { state.ustaz = items; });
+// Directories - query sesuai Firestore Rules
+
+watchCol(
+  'alumni',
+  query(
+    collection(db, 'alumni_cloud'),
+    where('visibility', '==', 'ALUMNI_NETWORK')
+  ),
+  (items) => { state.alumni = items; }
+);
+
+watchCol(
+  'jamaah',
+  query(
+    collection(db, 'jamaah_cloud'),
+    where('visibility', '==', 'JAMAAH_NETWORK')
+  ),
+  (items) => { state.jamaah = items; }
+);
+
+watchCol(
+  'ustaz',
+  query(
+    collection(db, 'ustaz_cloud'),
+    where('visibility', '==', 'PESANTREN_STAFF')
+  ),
+  (items) => { state.ustaz = items; }
+);
 
   // Staff/Pimpinan/Ustaz vs Wali scoped operational collections
   if (staff || pimpinan) {
