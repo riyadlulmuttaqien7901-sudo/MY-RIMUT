@@ -59,6 +59,25 @@ interface FinanceDao {
     )
     suspend fun updateBillVerification(id: Int, statusVerifikasi: String, verifikator: String, catatan: String)
 
+    @Query("SELECT * FROM student_bills WHERE id = :id LIMIT 1")
+    suspend fun findBillById(id: Int): StudentBill?
+
+    @Query("SELECT * FROM student_bills ORDER BY id DESC")
+    suspend fun getAllBillsOnce(): List<StudentBill>
+
+    @Query(
+        "UPDATE student_bills SET buktiBayarUri = CASE WHEN :buktiUri != '' THEN :buktiUri ELSE buktiBayarUri END, " +
+            "statusVerifikasi = 'MENUNGGU', tanggalKirimBukti = :tanggal, " +
+            "catatanPembayaran = :catatan, lastKirimanNomor = :kirimanNomor WHERE id = :id"
+    )
+    suspend fun markBillWaitingWithKiriman(
+        id: Int,
+        buktiUri: String,
+        tanggal: String,
+        catatan: String,
+        kirimanNomor: String
+    )
+
     @Query("DELETE FROM student_bills WHERE id = :id")
     suspend fun deleteBill(id: Int)
 
@@ -86,6 +105,12 @@ interface FinanceDao {
             "tanggalKonfirmasi = :tanggal, verifikasiOleh = :verifikator, catatanAdmin = :catatanAdmin WHERE id = :id"
     )
     suspend fun confirmKirimanMasukRekening(id: Int, tanggal: String, verifikator: String, catatanAdmin: String)
+
+    @Query("SELECT * FROM kiriman_uang WHERE nomorKiriman = :nomor LIMIT 1")
+    suspend fun findKirimanByNomor(nomor: String): KirimanUang?
+
+    @Query("SELECT * FROM kiriman_uang WHERE linkedBillId = :billId AND status = 'Menunggu' ORDER BY id DESC LIMIT 1")
+    suspend fun findPendingKirimanForBill(billId: Int): KirimanUang?
 
     @Query("DELETE FROM kiriman_uang WHERE id = :id")
     suspend fun deleteKirimanUang(id: Int)

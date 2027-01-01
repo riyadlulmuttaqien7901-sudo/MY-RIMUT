@@ -210,7 +210,8 @@ data class StudentBill(
     val statusVerifikasi: String = "BELUM_BAYAR", // BELUM_BAYAR / MENUNGGU / DITERIMA / DITOLAK
     val tanggalKirimBukti: String = "",
     val catatanPembayaran: String = "",
-    val verifikasiOleh: String = ""
+    val verifikasiOleh: String = "",
+    val lastKirimanNomor: String = ""
 )
 
 @Entity(tableName = "journal_entries")
@@ -443,7 +444,10 @@ data class KirimanUang(
     val verifikasiOleh: String = "",
     val catatanAdmin: String = "",
     val batchGroupId: String = "",
-    val batchTotalNominal: Long = 0L
+    val batchTotalNominal: Long = 0L,
+    val linkedBillId: Int = 0,
+    val linkedBillKey: String = "",
+    val linkedBillTitle: String = ""
 )
 
 @Entity(tableName = "rekening_pesantren")

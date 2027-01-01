@@ -47,6 +47,8 @@ fun KeuanganScreen(vm: MainViewModel) {
     val santriList by vm.santriList.collectAsStateWithLifecycle()
     val journals by vm.journals.collectAsStateWithLifecycle()
     val kirimanList by vm.kirimanUangList.collectAsStateWithLifecycle()
+    val rekeningList by vm.rekeningList.collectAsStateWithLifecycle()
+    val activeRekening = remember(rekeningList) { rekeningList.filter { it.isActive } }
     val selectedChildId by vm.selectedChildId.collectAsStateWithLifecycle()
     val linkedIds = vm.linkedSantriIdsForCurrent()
     val activeWaliIds = remember(santriList, linkedIds, selectedChildId) { vm.scopedSantriIdsForWali(santriList) }
@@ -400,7 +402,11 @@ fun KeuanganScreen(vm: MainViewModel) {
                         items(visibleBills, key = { "bill_${it.id}" }) { b ->
                             val sisa = (b.nominal - b.terbayar).coerceAtLeast(0L)
                             val hasBreakdown = b.komponenBulanan > 0L || b.komponenUangMakan > 0L || b.komponenUangJajan > 0L
-                            ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                            ElevatedCard(
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("bill_card_${b.id}"),
+                                onClick = { if (isWali && sisa > 0L) uploadProofTarget = b }
+                            ) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(modifier = Modifier.weight(1f)) {
@@ -435,9 +441,16 @@ fun KeuanganScreen(vm: MainViewModel) {
 
                                     // Verification badge & proof thumbnail
                                     if (b.statusVerifikasi == "MENUNGGU") {
-                                        StatusPill("Menunggu Verifikasi Bukti Pembayaran", StatusWarningBg, StatusWarning)
+                                        StatusPill(
+                                            if (b.lastKirimanNomor.isNotBlank()) "Menunggu Verifikasi (${b.lastKirimanNomor})"
+                                            else "Menunggu Verifikasi Pembayaran",
+                                            StatusWarningBg,
+                                            StatusWarning
+                                        )
                                     } else if (b.statusVerifikasi == "DITOLAK") {
-                                        StatusPill("Bukti Ditolak: ${b.catatanPembayaran.ifBlank { "Periksa ulang" }}", StatusDangerBg, StatusDanger)
+                                        StatusPill("Ditolak: ${b.catatanPembayaran.ifBlank { "Periksa ulang" }}", StatusDangerBg, StatusDanger)
+                                    } else if (b.lastKirimanNomor.isNotBlank() && b.status == "Lunas") {
+                                        StatusPill("Ref Kiriman: ${b.lastKirimanNomor}", Emerald50, Emerald800)
                                     }
 
                                     if (b.buktiBayarUri.isNotBlank()) {
@@ -455,9 +468,15 @@ fun KeuanganScreen(vm: MainViewModel) {
                                                 onClick = { uploadProofTarget = b },
                                                 modifier = Modifier.testTag("upload_bill_proof_${b.id}")
                                             ) {
-                                                Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text(if (b.buktiBayarUri.isBlank()) "Kirim Bukti Bayar" else "Kirim Ulang Bukti")
+                                                Text(
+                                                    when (b.statusVerifikasi) {
+                                                        "DITOLAK" -> "Bayar Ulang Tagihan"
+                                                        "MENUNGGU" -> "Bayar / Kirim Lagi"
+                                                        else -> "Bayar Tagihan"
+                                                    }
+                                                )
                                             }
                                         }
                                         if (canManage && sisa > 0L) {
@@ -754,8 +773,17 @@ fun KeuanganScreen(vm: MainViewModel) {
 
     uploadProofTarget?.let { bill ->
         val sisa = (bill.nominal - bill.terbayar).coerceAtLeast(0L)
-        var proofUri by remember { mutableStateOf(bill.buktiBayarUri) }
-        var catatan by remember { mutableStateOf("") }
+        var nominalStr by remember(bill.id) { mutableStateOf(sisa.toString()) }
+        val matchingRek = remember(activeRekening) {
+            activeRekening.filter {
+                RekeningChannels.matchesPurpose(it.peruntukan, "Kirim Uang Anak", SantriFinanceHelper.KATEGORI_BULANAN)
+            }.ifEmpty { activeRekening }
+        }
+        var selectedRekId by remember(bill.id, matchingRek) { mutableStateOf(matchingRek.firstOrNull()?.id ?: 0) }
+        val selectedRek = matchingRek.firstOrNull { it.id == selectedRekId }
+        var metodeManual by remember(bill.id) { mutableStateOf("Transfer BSI") }
+        var proofUri by remember(bill.id) { mutableStateOf("") }
+        var catatan by remember(bill.id) { mutableStateOf("") }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 ProofStorageHelper.copyProofImage(context, uri)
@@ -763,44 +791,123 @@ fun KeuanganScreen(vm: MainViewModel) {
                     .onFailure { vm.showMessage("Gagal memuat foto bukti.") }
             }
         }
+        val payNominal = nominalStr.toLongOrNull() ?: 0L
+        val validNominal = payNominal in 1..sisa
         AlertDialog(
             onDismissRequest = { uploadProofTarget = null },
-            title = { Text("Unggah Bukti Pembayaran") },
+            title = { Text("Bayar Tagihan Santri") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${bill.santriNama} • ${bill.judulTagihan}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("Sisa tagihan: ${Formatters.formatRupiah(sisa)}", style = MaterialTheme.typography.bodySmall, color = StatusDanger)
-                    if (bill.komponenBulanan > 0L || bill.komponenUangMakan > 0L || bill.komponenUangJajan > 0L) {
-                        Text(
-                            "Rincian: Bulanan ${Formatters.formatRupiah(bill.komponenBulanan)} • Makan ${Formatters.formatRupiah(bill.komponenUangMakan)} • Jajan ${Formatters.formatRupiah(bill.komponenUangJajan)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Surface(shape = RoundedCornerShape(10.dp), color = Emerald50, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Sisa tagihan: ${Formatters.formatRupiah(sisa)}", style = MaterialTheme.typography.titleSmall, color = StatusDanger, fontWeight = FontWeight.Bold)
+                            if (bill.komponenBulanan > 0L || bill.komponenUangMakan > 0L || bill.komponenUangJajan > 0L) {
+                                Text(
+                                    "Rincian: Bulanan ${Formatters.formatRupiah(bill.komponenBulanan)} • Makan ${Formatters.formatRupiah(bill.komponenUangMakan)} • Jajan ${Formatters.formatRupiah(bill.komponenUangJajan)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Emerald900
+                                )
+                            }
+                        }
                     }
-                    OutlinedTextField(catatan, { catatan = it }, label = { Text("Catatan Transfer (Bank / Atas Nama)") }, modifier = Modifier.fillMaxWidth())
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = nominalStr,
+                            onValueChange = { nominalStr = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Nominal Bayar (Rp)") },
+                            supportingText = {
+                                Text(
+                                    if (!validNominal && nominalStr.isNotBlank()) "Harus Rp 1 - ${Formatters.formatRupiah(sisa)}"
+                                    else "Bisa diubah untuk cicilan / sebagian",
+                                    color = if (!validNominal && nominalStr.isNotBlank()) StatusDanger else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            isError = !validNominal && nominalStr.isNotBlank(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("input_nominal_bayar_tagihan")
+                        )
+                        FilledTonalButton(onClick = { nominalStr = sisa.toString() }) {
+                            Text("Penuh", maxLines = 1)
+                        }
+                    }
+
+                    if (matchingRek.isNotEmpty()) {
+                        Text("Rekening / E-Wallet Tujuan:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(matchingRek, key = { "bill_rek_${it.id}" }) { rek ->
+                                FilterChip(
+                                    selected = selectedRek?.id == rek.id,
+                                    onClick = { selectedRekId = rek.id },
+                                    label = { Text(rek.namaBank) }
+                                )
+                            }
+                        }
+                        selectedRek?.let { rek ->
+                            Surface(shape = RoundedCornerShape(10.dp), color = StatusInfoBg, modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(rek.namaBank, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = StatusInfo)
+                                        Text(rek.nomorRekening, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Emerald900)
+                                        Text("a.n. ${rek.atasNama}", style = MaterialTheme.typography.labelSmall, color = Emerald900)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            cb?.setPrimaryClip(android.content.ClipData.newPlainText("No. Rek ${rek.namaBank}", rek.nomorRekening))
+                                            vm.showMessage("Nomor rekening ${rek.namaBank} disalin.")
+                                        },
+                                        modifier = Modifier.testTag("copy_rek_bill_dialog")
+                                    ) {
+                                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Salin nomor rekening", tint = StatusInfo, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Metode Transfer:", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("Transfer BSI", "Transfer BRI", "Transfer BCA", "Transfer Mandiri", "DANA", "GoPay", "Tunai"), key = { "bmtd_$it" }) { m ->
+                                FilterChip(selected = metodeManual == m, onClick = { metodeManual = m }, label = { Text(m) })
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(catatan, { catatan = it }, label = { Text("Catatan Transfer (Opsional / Atas Nama)") }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(
                         onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("pick_proof_bill")
                     ) {
                         Icon(Icons.Outlined.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (proofUri.isBlank()) "Pilih Foto Bukti Pembayaran" else "Ganti Foto Bukti ✓")
+                        Text(if (proofUri.isBlank()) "Lampirkan Foto Bukti Pembayaran" else "Ganti Foto Bukti ✓")
                     }
                     if (proofUri.isNotBlank()) {
                         AsyncImage(
                             model = proofUri,
                             contentDescription = "Pratinjau bukti pembayaran",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp))
+                            modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(12.dp))
                         )
                     }
                 }
             },
             confirmButton = {
-                Button(enabled = proofUri.isNotBlank(), onClick = {
-                    vm.submitBillProof(bill, proofUri, catatan)
-                    uploadProofTarget = null
-                }) { Text("Kirim Bukti") }
+                Button(
+                    enabled = validNominal && proofUri.isNotBlank(),
+                    onClick = {
+                        val finalMetode = selectedRek?.let { RekeningChannels.paymentMethodLabel(it.namaBank, it.tipeAkun) } ?: metodeManual
+                        vm.submitBillPaymentKiriman(bill, payNominal, selectedRek, finalMetode, catatan, proofUri)
+                        uploadProofTarget = null
+                    },
+                    modifier = Modifier.testTag("submit_bayar_tagihan")
+                ) { Text("Kirim Pembayaran") }
             },
             dismissButton = { TextButton(onClick = { uploadProofTarget = null }) { Text("Batal") } }
         )

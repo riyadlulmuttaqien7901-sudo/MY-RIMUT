@@ -2024,7 +2024,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .map { "Bukti pembayaran terkirim. Menunggu verifikasi Admin Terpadu." }
     }
 
+    fun submitBillPaymentKiriman(
+        bill: StudentBill,
+        payAmount: Long,
+        rekening: RekeningPesantren?,
+        metode: String,
+        catatan: String,
+        buktiUri: String
+    ) = runAction { actor ->
+        repo.submitBillPaymentKiriman(actor, bill, payAmount, rekening, metode, catatan, buktiUri)
+            .onSuccess { (nomor, updatedBill) ->
+                val cp = _cloudProfile.value
+                val rekLabel = rekening?.let { "${it.namaBank} • ${it.nomorRekening} (${it.atasNama})" }.orEmpty()
+                val billKey = CloudPayloadMapper.billKey(bill)
+                val finalMetode = rekening?.let { RekeningChannels.paymentMethodLabel(it.namaBank, it.tipeAkun) } ?: metode
+                if (cp != null) {
+                    viewModelScope.launch {
+                        val kirimanEntity = KirimanUang(
+                            nomorKiriman = nomor,
+                            santriId = bill.santriId,
+                            santriNama = bill.santriNama,
+                            nis = bill.nis,
+                            waliUserId = actor.id,
+                            waliNama = actor.fullName,
+                            keperluan = "Kirim Uang Anak",
+                            jenisKiriman = SantriFinanceHelper.KATEGORI_BULANAN,
+                            nominal = payAmount,
+                            nominalBulanan = bill.komponenBulanan,
+                            nominalUangMakan = bill.komponenUangMakan,
+                            tanggal = Formatters.todayIso(),
+                            metode = finalMetode,
+                            rekeningId = rekening?.id ?: 0,
+                            rekeningTujuan = rekLabel,
+                            catatan = updatedBill.catatanPembayaran,
+                            buktiUri = buktiUri,
+                            status = "Menunggu",
+                            linkedBillId = bill.id,
+                            linkedBillKey = billKey,
+                            linkedBillTitle = bill.judulTagihan
+                        )
+                        cloudRepo.upsertOperationalRecord(
+                            CloudCollections.KIRIMAN_UANG,
+                            CloudPayloadMapper.toKirimanSummaryRecord(kirimanEntity, cp.uid, actor.email.ifBlank { cp.email }, actor.fullName)
+                        )
+                        val recipients = if (RoleAccess.canManageKeuangan(UserRole.fromCode(actor.roleCode))) {
+                            resolveWaliUidsForSantri(bill.nis).ifEmpty { listOf(cp.uid) }
+                        } else {
+                            listOf(cp.uid)
+                        }
+                        cloudRepo.upsertOperationalRecord(
+                            CloudCollections.BILLS,
+                            CloudPayloadMapper.toRecord(updatedBill, cp.uid, recipients, actor.fullName)
+                        )
+                    }
+                }
+            }
+            .map { (nomor, _) -> "Pembayaran tagihan terkirim ($nomor) & masuk antrean Kirim Uang untuk verifikasi Admin." }
+    }
+
     fun rejectBillProof(bill: StudentBill, alasan: String) = runAction { actor ->
+        val linkedPending = kirimanUangList.value.firstOrNull {
+            it.status == "Menunggu" && (it.linkedBillId == bill.id || (bill.lastKirimanNomor.isNotBlank() && it.nomorKiriman == bill.lastKirimanNomor))
+        }
         repo.rejectBillProof(actor, bill, alasan)
             .onSuccess {
                 val cp = _cloudProfile.value
@@ -2040,6 +2101,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             CloudCollections.BILLS,
                             CloudPayloadMapper.toRecord(updated, cp.uid, recipients, actor.fullName)
                         )
+                        if (linkedPending != null) {
+                            val senderUser = _cloudUsers.value.firstOrNull { it.fullName.equals(linkedPending.waliNama, ignoreCase = true) }
+                            val docKey = CloudPayloadMapper.kirimanKey(linkedPending)
+                            val ownerUid = kirimanOwnerUidByKey[docKey] ?: senderUser?.uid ?: cp.uid
+                            cloudRepo.upsertOperationalRecord(
+                                CloudCollections.KIRIMAN_UANG,
+                                CloudPayloadMapper.toKirimanSummaryRecord(
+                                    linkedPending.copy(status = "Ditolak", verifikasiOleh = actor.fullName, catatanAdmin = alasan),
+                                    ownerUid,
+                                    senderUser?.email.orEmpty(),
+                                    actor.fullName
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -2047,8 +2122,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun payBill(bill: StudentBill, amount: Long, metode: String) = runAction { actor ->
+        val linkedPending = kirimanUangList.value.firstOrNull {
+            it.status == "Menunggu" && (it.linkedBillId == bill.id || (bill.lastKirimanNomor.isNotBlank() && it.nomorKiriman == bill.lastKirimanNomor))
+        }
         repo.payStudentBill(actor, bill, amount, metode)
-            .onSuccess {
+            .onSuccess { trxNo ->
                 val cp = _cloudProfile.value
                 if (cp != null) {
                     viewModelScope.launch {
@@ -2057,7 +2135,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val updated = bill.copy(
                             terbayar = newPaid,
                             status = newStatus,
-                            statusVerifikasi = "TERVERIFIKASI",
+                            statusVerifikasi = "DITERIMA",
                             verifikasiOleh = actor.fullName
                         )
                         val recipients = resolveWaliUidsForSantri(bill.nis)
@@ -2065,6 +2143,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             CloudCollections.BILLS,
                             CloudPayloadMapper.toRecord(updated, cp.uid, recipients, actor.fullName)
                         )
+                        if (linkedPending != null) {
+                            val senderUser = _cloudUsers.value.firstOrNull { it.fullName.equals(linkedPending.waliNama, ignoreCase = true) }
+                            val docKey = CloudPayloadMapper.kirimanKey(linkedPending)
+                            val ownerUid = kirimanOwnerUidByKey[docKey] ?: senderUser?.uid ?: cp.uid
+                            cloudRepo.upsertOperationalRecord(
+                                CloudCollections.KIRIMAN_UANG,
+                                CloudPayloadMapper.toKirimanSummaryRecord(
+                                    linkedPending.copy(
+                                        status = "Diterima",
+                                        sudahMasukRekening = true,
+                                        tanggalKonfirmasi = Formatters.todayIso(),
+                                        verifikasiOleh = actor.fullName,
+                                        catatanAdmin = "Diterima bersamaan dengan verifikasi tagihan ${bill.judulTagihan} ($trxNo)."
+                                    ),
+                                    ownerUid,
+                                    senderUser?.email.orEmpty(),
+                                    actor.fullName
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -2636,16 +2734,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         metode: String,
         rekening: RekeningPesantren? = null,
         catatan: String,
-        buktiUri: String
+        buktiUri: String,
+        linkedBill: StudentBill? = null
     ) = runAction { actor ->
         val rekLabel = rekening?.let { "${it.namaBank} • ${it.nomorRekening} (${it.atasNama})" }.orEmpty()
+        val billKey = linkedBill?.let { CloudPayloadMapper.billKey(it) }.orEmpty()
         repo.addKirimanUang(
             actor,
             KirimanUang(
                 nomorKiriman = "",
-                santriId = santri?.id ?: 0,
-                santriNama = santri?.namaLengkap ?: "Pondok Pesantren Riyadlul Muttaqien",
-                nis = santri?.nis ?: when (UserRole.fromCode(actor.roleCode)) {
+                santriId = santri?.id ?: linkedBill?.santriId ?: 0,
+                santriNama = santri?.namaLengkap ?: linkedBill?.santriNama ?: "Pondok Pesantren Riyadlul Muttaqien",
+                nis = santri?.nis ?: linkedBill?.nis ?: when (UserRole.fromCode(actor.roleCode)) {
                     UserRole.ALUMNI -> "ALUMNI"
                     UserRole.JAMAAH -> "JAMAAH"
                     UserRole.USTAZ -> "USTAZ"
@@ -2665,16 +2765,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 rekeningTujuan = rekLabel,
                 catatan = catatan,
                 buktiUri = buktiUri,
-                status = "Menunggu"
+                status = "Menunggu",
+                linkedBillId = linkedBill?.id ?: 0,
+                linkedBillKey = billKey,
+                linkedBillTitle = linkedBill?.judulTagihan.orEmpty()
             )
         ).onSuccess { (nomor, autoConfirmed) ->
             val st = if (autoConfirmed) "Diterima" else "Menunggu"
             val cp = _cloudProfile.value
             val entity = KirimanUang(
                 nomorKiriman = nomor,
-                santriId = santri?.id ?: 0,
-                santriNama = santri?.namaLengkap ?: "Pondok Pesantren Riyadlul Muttaqien",
-                nis = santri?.nis ?: actor.roleCode,
+                santriId = santri?.id ?: linkedBill?.santriId ?: 0,
+                santriNama = santri?.namaLengkap ?: linkedBill?.santriNama ?: "Pondok Pesantren Riyadlul Muttaqien",
+                nis = santri?.nis ?: linkedBill?.nis ?: actor.roleCode,
                 waliUserId = actor.id,
                 waliNama = actor.fullName,
                 keperluan = keperluan,
@@ -2689,7 +2792,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 sudahMasukRekening = autoConfirmed,
                 catatan = catatan,
                 buktiUri = buktiUri,
-                status = st
+                status = st,
+                linkedBillId = linkedBill?.id ?: 0,
+                linkedBillKey = billKey,
+                linkedBillTitle = linkedBill?.judulTagihan.orEmpty()
             )
             if (cp != null) {
                 viewModelScope.launch {
@@ -2697,6 +2803,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         CloudCollections.KIRIMAN_UANG,
                         CloudPayloadMapper.toKirimanSummaryRecord(entity, cp.uid, actor.email.ifBlank { cp.email }, actor.fullName)
                     )
+                    if (linkedBill != null) {
+                        val updatedBill = linkedBill.copy(
+                            buktiBayarUri = buktiUri.ifBlank { linkedBill.buktiBayarUri },
+                            statusVerifikasi = if (autoConfirmed) "DITERIMA" else "MENUNGGU",
+                            tanggalKirimBukti = Formatters.todayIso(),
+                            catatanPembayaran = catatan.ifBlank { "Pembayaran tagihan: ${linkedBill.judulTagihan}" },
+                            lastKirimanNomor = nomor
+                        )
+                        val recipients = if (RoleAccess.canManageKeuangan(UserRole.fromCode(actor.roleCode))) {
+                            resolveWaliUidsForSantri(linkedBill.nis).ifEmpty { listOf(cp.uid) }
+                        } else {
+                            listOf(cp.uid)
+                        }
+                        cloudRepo.upsertOperationalRecord(
+                            CloudCollections.BILLS,
+                            CloudPayloadMapper.toRecord(updatedBill, cp.uid, recipients, actor.fullName)
+                        )
+                    }
                 }
             }
             pushOperationalAndDispatch(
@@ -2969,21 +3093,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun verifyKirimanUang(item: KirimanUang, newStatus: String, catatanAdmin: String) = runAction { actor ->
+        var syncedBillStatus: String? = null
         repo.verifyKirimanUang(actor, item, newStatus, catatanAdmin)
-            .onSuccess {
+            .onSuccess { updatedBill ->
+                syncedBillStatus = updatedBill?.status
                 val senderUser = _cloudUsers.value.firstOrNull {
                     it.fullName.equals(item.waliNama, ignoreCase = true)
                 }
                 val senderEmail = senderUser?.email.orEmpty()
                 val docKey = CloudPayloadMapper.kirimanKey(item)
                 val preservedOwnerUid = kirimanOwnerUidByKey[docKey] ?: senderUser?.uid ?: _cloudProfile.value?.uid.orEmpty()
-                val updated = item.copy(status = newStatus, verifikasiOleh = actor.fullName, catatanAdmin = catatanAdmin)
+                val updated = item.copy(
+                    status = newStatus,
+                    sudahMasukRekening = newStatus == "Diterima",
+                    tanggalKonfirmasi = if (newStatus == "Diterima") Formatters.todayIso() else item.tanggalKonfirmasi,
+                    verifikasiOleh = actor.fullName,
+                    catatanAdmin = catatanAdmin
+                )
                 if (preservedOwnerUid.isNotBlank()) {
                     viewModelScope.launch {
                         cloudRepo.upsertOperationalRecord(
                             CloudCollections.KIRIMAN_UANG,
                             CloudPayloadMapper.toKirimanSummaryRecord(updated, preservedOwnerUid, senderEmail, actor.fullName)
                         )
+                        if (updatedBill != null) {
+                            val recipients = resolveWaliUidsForSantri(updatedBill.nis).ifEmpty { listOf(preservedOwnerUid) }
+                            cloudRepo.upsertOperationalRecord(
+                                CloudCollections.BILLS,
+                                CloudPayloadMapper.toRecord(updatedBill, preservedOwnerUid, recipients, actor.fullName)
+                            )
+                        }
                     }
                 }
                 pushOperationalAndDispatch(
@@ -3010,12 +3149,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         "Keperluan" to "${item.keperluan} • ${item.jenisKiriman}",
                         "Nominal" to Formatters.formatRupiah(item.nominal),
                         "Status Verifikasi" to newStatus,
+                        "Tagihan Terkait" to (item.linkedBillTitle.ifBlank { "-" }),
                         "Catatan Admin" to catatanAdmin.ifBlank { "-" }
                     )
                 )
             }
-            .map {
+            .map { updatedBill ->
                 val extra = when {
+                    newStatus == "Diterima" && updatedBill != null ->
+                        " & Tagihan \"${updatedBill.judulTagihan}\" diperbarui menjadi ${syncedBillStatus ?: updatedBill.status}"
+                    newStatus == "Ditolak" && updatedBill != null ->
+                        " & status verifikasi Tagihan \"${updatedBill.judulTagihan}\" ditandai Ditolak"
                     newStatus == "Diterima" && item.keperluan in listOf("Zakat", "Shodaqoh") ->
                         " & otomatis masuk Dana ${item.keperluan}"
                     newStatus == "Diterima" && item.keperluan == "Kirim Uang Anak" ->

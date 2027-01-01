@@ -461,6 +461,7 @@ object CloudPayloadMapper {
             put("tanggalKirimBukti", b.tanggalKirimBukti)
             put("catatanPembayaran", b.catatanPembayaran)
             put("verifikasiOleh", b.verifikasiOleh)
+            put("lastKirimanNomor", b.lastKirimanNomor)
         }.toString()
         return CloudOperationalRecord(
             docKey = billKey(b),
@@ -502,7 +503,8 @@ object CloudPayloadMapper {
             statusVerifikasi = json.optString("statusVerifikasi").ifBlank { "BELUM_BAYAR" },
             tanggalKirimBukti = json.optString("tanggalKirimBukti"),
             catatanPembayaran = json.optString("catatanPembayaran"),
-            verifikasiOleh = json.optString("verifikasiOleh")
+            verifikasiOleh = json.optString("verifikasiOleh"),
+            lastKirimanNomor = json.optString("lastKirimanNomor")
         )
     }
 
@@ -819,6 +821,9 @@ object CloudPayloadMapper {
             put("catatanAdmin", k.catatanAdmin)
             put("batchGroupId", k.batchGroupId)
             put("batchTotalNominal", k.batchTotalNominal)
+            put("linkedBillId", k.linkedBillId)
+            put("linkedBillKey", k.linkedBillKey)
+            put("linkedBillTitle", k.linkedBillTitle)
         }.toString()
         return CloudOperationalRecord(
             docKey = kirimanKey(k),
@@ -866,7 +871,10 @@ object CloudPayloadMapper {
             verifikasiOleh = json.optString("verifikasiOleh"),
             catatanAdmin = json.optString("catatanAdmin"),
             batchGroupId = json.optString("batchGroupId"),
-            batchTotalNominal = json.optLong("batchTotalNominal", 0L)
+            batchTotalNominal = json.optLong("batchTotalNominal", 0L),
+            linkedBillId = json.optInt("linkedBillId", 0),
+            linkedBillKey = json.optString("linkedBillKey"),
+            linkedBillTitle = json.optString("linkedBillTitle")
         )
     }
 

@@ -655,13 +655,133 @@ class MyRimutRepository(private val db: MyRimutDatabase) {
         log(actor, "Tagihan Santri", "BUKTI_BAYAR", "${bill.santriNama} mengunggah bukti untuk ${bill.judulTagihan}")
     }
 
+    suspend fun submitBillPaymentKiriman(
+        actor: UserAccount,
+        bill: StudentBill,
+        payAmount: Long,
+        rekening: RekeningPesantren?,
+        metode: String,
+        catatan: String,
+        buktiUri: String
+    ): Result<Pair<String, StudentBill>> = runCatching {
+        val remaining = (bill.nominal - bill.terbayar).coerceAtLeast(0L)
+        if (payAmount <= 0L || payAmount > remaining) {
+            throw IllegalArgumentException("Nominal pembayaran harus antara Rp 1 dan ${Formatters.formatRupiah(remaining)}.")
+        }
+        val nomor = Formatters.generateTrxNumber("KRM")
+        val today = Formatters.todayIso()
+        val rekLabel = rekening?.let { "${it.namaBank} • ${it.nomorRekening} (${it.atasNama})" }.orEmpty()
+        val billKey = com.example.data.cloud.CloudPayloadMapper.billKey(bill)
+        val finalMetode = rekening?.let { RekeningChannels.paymentMethodLabel(it.namaBank, it.tipeAkun) } ?: metode
+        val kiriman = KirimanUang(
+            nomorKiriman = nomor,
+            santriId = bill.santriId,
+            santriNama = bill.santriNama,
+            nis = bill.nis,
+            waliUserId = actor.id,
+            waliNama = actor.fullName,
+            keperluan = "Kirim Uang Anak",
+            jenisKiriman = SantriFinanceHelper.KATEGORI_BULANAN,
+            nominal = payAmount,
+            nominalBulanan = bill.komponenBulanan,
+            nominalUangMakan = bill.komponenUangMakan,
+            tanggal = today,
+            metode = finalMetode,
+            rekeningId = rekening?.id ?: 0,
+            rekeningTujuan = rekLabel,
+            catatan = catatan.trim().ifBlank { "Pembayaran tagihan: ${bill.judulTagihan}" },
+            buktiUri = buktiUri,
+            status = "Menunggu",
+            linkedBillId = bill.id,
+            linkedBillKey = billKey,
+            linkedBillTitle = bill.judulTagihan
+        )
+        fin.insertKirimanUang(kiriman)
+        fin.markBillWaitingWithKiriman(
+            id = bill.id,
+            buktiUri = buktiUri,
+            tanggal = today,
+            catatan = kiriman.catatan,
+            kirimanNomor = nomor
+        )
+        val updatedBill = bill.copy(
+            buktiBayarUri = buktiUri.ifBlank { bill.buktiBayarUri },
+            statusVerifikasi = "MENUNGGU",
+            tanggalKirimBukti = today,
+            catatanPembayaran = kiriman.catatan,
+            lastKirimanNomor = nomor
+        )
+        log(actor, "Tagihan Santri", "BAYAR_KIRIM", "$nomor • ${bill.santriNama} • ${bill.judulTagihan} • ${Formatters.formatRupiah(payAmount)}")
+        nomor to updatedBill
+    }
+
     suspend fun rejectBillProof(
         actor: UserAccount,
         bill: StudentBill,
         alasan: String
     ): Result<Unit> = runCatching {
         fin.updateBillVerification(bill.id, "DITOLAK", actor.fullName, alasan)
+        val linkedKiriman = fin.findPendingKirimanForBill(bill.id)
+            ?: bill.lastKirimanNomor.takeIf { it.isNotBlank() }?.let { fin.findKirimanByNomor(it) }
+                ?.takeIf { it.status == "Menunggu" }
+        if (linkedKiriman != null) {
+            fin.updateKirimanStatus(linkedKiriman.id, "Ditolak", actor.fullName, alasan)
+        }
         log(actor, "Tagihan Santri", "TOLAK_BUKTI", "${bill.santriNama} • ${bill.judulTagihan} • $alasan")
+    }
+
+    private suspend fun recordBillLedgerAndUpdate(
+        actorName: String,
+        bill: StudentBill,
+        payAmount: Long,
+        metode: String,
+        today: String,
+        refKiriman: String = ""
+    ): Pair<String, StudentBill> {
+        val remaining = (bill.nominal - bill.terbayar).coerceAtLeast(0L)
+        val safePay = payAmount.coerceAtMost(remaining).coerceAtLeast(0L)
+        val newPaid = bill.terbayar + safePay
+        val newStatus = if (newPaid >= bill.nominal) "Lunas" else "Sebagian"
+        fin.updateBillPayment(bill.id, newPaid, newStatus)
+        val note = if (refKiriman.isNotBlank()) "Terverifikasi dari kiriman $refKiriman" else "Pembayaran terverifikasi"
+        fin.updateBillVerification(bill.id, "DITERIMA", actorName, note)
+
+        val trxNo = Formatters.generateTrxNumber("SPP")
+        fin.insertTransaction(
+            FinanceTransaction(
+                nomorTransaksi = trxNo,
+                fundType = FundType.OPERASIONAL.code,
+                tipe = "MASUK",
+                kategori = bill.jenis,
+                keterangan = "Pembayaran ${bill.judulTagihan} - ${bill.santriNama} (${bill.nis})" +
+                    if (refKiriman.isNotBlank()) " [$refKiriman]" else "",
+                nominal = safePay,
+                tanggal = today,
+                metodePembayaran = metode,
+                petugas = actorName,
+                refId = if (refKiriman.isNotBlank()) refKiriman else "BILL-${bill.id}"
+            )
+        )
+        fin.insertJournalEntry(
+            JournalEntry(
+                nomorJurnal = Formatters.generateTrxNumber("JRN"),
+                tanggal = today,
+                keterangan = "Pembayaran tagihan ${bill.santriNama} (${bill.judulTagihan})",
+                akunDebit = "101 - Kas Operasional",
+                akunKredit = "401 - Pendapatan ${bill.jenis}",
+                nominal = safePay,
+                fundType = FundType.OPERASIONAL.code,
+                refTransaksi = trxNo
+            )
+        )
+        val updatedBill = bill.copy(
+            terbayar = newPaid,
+            status = newStatus,
+            statusVerifikasi = "DITERIMA",
+            verifikasiOleh = actorName,
+            catatanPembayaran = note
+        )
+        return trxNo to updatedBill
     }
 
     suspend fun payStudentBill(
@@ -674,40 +794,45 @@ class MyRimutRepository(private val db: MyRimutDatabase) {
         if (payAmount <= 0L || payAmount > remaining) {
             throw IllegalArgumentException("Nominal pembayaran harus antara Rp 1 dan ${Formatters.formatRupiah(remaining)}.")
         }
-        val newPaid = bill.terbayar + payAmount
-        val newStatus = if (newPaid >= bill.nominal) "Lunas" else "Sebagian"
-        fin.updateBillPayment(bill.id, newPaid, newStatus)
-        fin.updateBillVerification(bill.id, "DITERIMA", actor.fullName, "Pembayaran terverifikasi")
-
-        val trxNo = Formatters.generateTrxNumber("SPP")
         val today = Formatters.todayIso()
-        // Record cash receipt ONCE with refId linked to bill to avoid double counting
-        fin.insertTransaction(
-            FinanceTransaction(
-                nomorTransaksi = trxNo,
-                fundType = FundType.OPERASIONAL.code,
-                tipe = "MASUK",
-                kategori = bill.jenis,
-                keterangan = "Pembayaran ${bill.judulTagihan} - ${bill.santriNama} (${bill.nis})",
-                nominal = payAmount,
-                tanggal = today,
-                metodePembayaran = metode,
-                petugas = actor.fullName,
-                refId = "BILL-${bill.id}"
-            )
+        val linkedKiriman = fin.findPendingKirimanForBill(bill.id)
+            ?: bill.lastKirimanNomor.takeIf { it.isNotBlank() }?.let { fin.findKirimanByNomor(it) }
+                ?.takeIf { it.status == "Menunggu" }
+        val (trxNo, _) = recordBillLedgerAndUpdate(
+            actorName = actor.fullName,
+            bill = bill,
+            payAmount = payAmount,
+            metode = metode,
+            today = today,
+            refKiriman = linkedKiriman?.nomorKiriman.orEmpty()
         )
-        fin.insertJournalEntry(
-            JournalEntry(
-                nomorJurnal = Formatters.generateTrxNumber("JRN"),
+        if (linkedKiriman != null) {
+            fin.confirmKirimanMasukRekening(
+                id = linkedKiriman.id,
                 tanggal = today,
-                keterangan = "Pelunasan tagihan ${bill.santriNama}",
-                akunDebit = "101 - Kas Operasional",
-                akunKredit = "401 - Pendapatan ${bill.jenis}",
-                nominal = payAmount,
-                fundType = FundType.OPERASIONAL.code,
-                refTransaksi = trxNo
+                verifikator = actor.fullName,
+                catatanAdmin = "Diterima bersamaan dengan verifikasi tagihan ${bill.judulTagihan} ($trxNo)."
             )
-        )
+            if (linkedKiriman.rekeningId > 0) {
+                val rek = fin.findRekeningById(linkedKiriman.rekeningId)
+                if (rek != null) {
+                    fin.addSaldoRekening(rek.id, payAmount)
+                    fin.insertMutasi(
+                        MutasiRekening(
+                            rekeningId = rek.id,
+                            namaBank = rek.namaBank,
+                            nomorRekening = rek.nomorRekening,
+                            nominal = payAmount,
+                            tanggal = today,
+                            pengirim = linkedKiriman.waliNama,
+                            kodeReferensi = linkedKiriman.nomorKiriman,
+                            statusCocok = "Otomatis Cocok",
+                            matchedKirimanNomor = linkedKiriman.nomorKiriman
+                        )
+                    )
+                }
+            }
+        }
         log(actor, "Tagihan Santri", "BAYAR", "$trxNo • ${bill.santriNama} • ${Formatters.formatRupiah(payAmount)}")
         trxNo
     }
@@ -1067,6 +1192,24 @@ class MyRimutRepository(private val db: MyRimutDatabase) {
         val withNo = item.copy(nomorKiriman = nomor)
         val newId = fin.insertKirimanUang(withNo).toInt()
 
+        val linkedBill = if (withNo.linkedBillId > 0) {
+            fin.findBillById(withNo.linkedBillId)
+        } else if (withNo.linkedBillKey.isNotBlank()) {
+            fin.getAllBillsOnce().firstOrNull {
+                com.example.data.cloud.CloudPayloadMapper.billKey(it) == withNo.linkedBillKey
+            }
+        } else null
+
+        if (linkedBill != null) {
+            fin.markBillWaitingWithKiriman(
+                id = linkedBill.id,
+                buktiUri = withNo.buktiUri,
+                tanggal = today,
+                catatan = withNo.catatan.ifBlank { "Pembayaran tagihan: ${linkedBill.judulTagihan}" },
+                kirimanNomor = nomor
+            )
+        }
+
         // Reverse auto-sync: check if matching bank mutation already arrived earlier
         val unmatched = fin.getUnmatchedMutasi()
         val matchedMutasi = unmatched.firstOrNull { m ->
@@ -1080,7 +1223,18 @@ class MyRimutRepository(private val db: MyRimutDatabase) {
                 verifikator = "Sinkron Otomatis • ${matchedMutasi.namaBank}",
                 catatanAdmin = "Dana sudah lebih dulu masuk rekening ${matchedMutasi.namaBank} ${matchedMutasi.nomorRekening}."
             )
-            postKirimanToFundLedger("Sinkron ${matchedMutasi.namaBank}", withNo.copy(id = newId), today)
+            if (linkedBill != null && (linkedBill.nominal - linkedBill.terbayar) > 0L) {
+                recordBillLedgerAndUpdate(
+                    actorName = "Sinkron ${matchedMutasi.namaBank}",
+                    bill = linkedBill,
+                    payAmount = withNo.nominal,
+                    metode = withNo.metode,
+                    today = today,
+                    refKiriman = nomor
+                )
+            } else {
+                postKirimanToFundLedger("Sinkron ${matchedMutasi.namaBank}", withNo.copy(id = newId), today)
+            }
             true
         } else false
 
@@ -1094,8 +1248,19 @@ class MyRimutRepository(private val db: MyRimutDatabase) {
         item: KirimanUang,
         newStatus: String,
         catatanAdmin: String
-    ): Result<Unit> = runCatching {
+    ): Result<StudentBill?> = runCatching {
         val today = Formatters.todayIso()
+        val linkedBill = if (item.linkedBillId > 0) {
+            fin.findBillById(item.linkedBillId)
+        } else if (item.linkedBillKey.isNotBlank()) {
+            fin.getAllBillsOnce().firstOrNull {
+                com.example.data.cloud.CloudPayloadMapper.billKey(it) == item.linkedBillKey
+            }
+        } else if (item.nomorKiriman.isNotBlank()) {
+            fin.getAllBillsOnce().firstOrNull { it.lastKirimanNomor == item.nomorKiriman }
+        } else null
+
+        var updatedBill: StudentBill? = null
         if (newStatus == "Diterima") {
             fin.confirmKirimanMasukRekening(item.id, today, actor.fullName, catatanAdmin)
             if (item.rekeningId > 0) {
@@ -1117,11 +1282,33 @@ class MyRimutRepository(private val db: MyRimutDatabase) {
                     )
                 }
             }
-            postKirimanToFundLedger(actor.fullName, item, today)
+            if (linkedBill != null && (linkedBill.nominal - linkedBill.terbayar) > 0L) {
+                val (_, billAfter) = recordBillLedgerAndUpdate(
+                    actorName = actor.fullName,
+                    bill = linkedBill,
+                    payAmount = item.nominal,
+                    metode = item.metode,
+                    today = today,
+                    refKiriman = item.nomorKiriman
+                )
+                updatedBill = billAfter
+            } else {
+                postKirimanToFundLedger(actor.fullName, item, today)
+            }
         } else {
             fin.updateKirimanStatus(item.id, newStatus, actor.fullName, catatanAdmin)
+            if (linkedBill != null) {
+                val reason = catatanAdmin.ifBlank { "Pembayaran kiriman ${item.nomorKiriman} ditolak." }
+                fin.updateBillVerification(linkedBill.id, "DITOLAK", actor.fullName, reason)
+                updatedBill = linkedBill.copy(
+                    statusVerifikasi = "DITOLAK",
+                    verifikasiOleh = actor.fullName,
+                    catatanPembayaran = reason
+                )
+            }
         }
         log(actor, "Kiriman Uang", "VERIFIKASI", "${item.nomorKiriman} (${item.keperluan}) -> $newStatus")
+        updatedBill
     }
 
     // Alumni & Graduation

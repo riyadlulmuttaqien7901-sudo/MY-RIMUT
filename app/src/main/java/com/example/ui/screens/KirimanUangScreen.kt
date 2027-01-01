@@ -40,6 +40,7 @@ import com.example.data.model.RekeningChannels
 import com.example.data.model.RekeningPesantren
 import com.example.data.model.RoleAccess
 import com.example.data.model.SantriFinanceHelper
+import com.example.data.model.StudentBill
 import com.example.data.model.UserRole
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -78,6 +79,7 @@ fun KirimanUangScreen(vm: MainViewModel) {
     val role by vm.currentRole.collectAsStateWithLifecycle()
     val allSantri by vm.santriList.collectAsStateWithLifecycle()
     val allKiriman by vm.kirimanUangList.collectAsStateWithLifecycle()
+    val allBills by vm.bills.collectAsStateWithLifecycle()
     val rekeningList by vm.rekeningList.collectAsStateWithLifecycle()
     val mutasiList by vm.mutasiList.collectAsStateWithLifecycle()
     val presetKeperluan by vm.kirimanPresetKeperluan.collectAsStateWithLifecycle()
@@ -117,6 +119,10 @@ fun KirimanUangScreen(vm: MainViewModel) {
             else -> allSantri.filter { it.status == "Aktif" }
         }
     }
+    val unpaidBills = remember(allBills, isWali, activeWaliIds) {
+        if (!isWali) emptyList()
+        else allBills.filter { it.santriId in activeWaliIds && (it.nominal - it.terbayar) > 0L }
+    }
 
     val allowedKeperluanOptions = remember(role, sendCandidates) {
         when {
@@ -145,6 +151,7 @@ fun KirimanUangScreen(vm: MainViewModel) {
     var deleteKirimanTarget by remember { mutableStateOf<KirimanUang?>(null) }
     var deleteMutasiTarget by remember { mutableStateOf<MutasiRekening?>(null) }
     var initialKeperluan by remember(role) { mutableStateOf(allowedKeperluanOptions.first()) }
+    var preselectedBill by remember { mutableStateOf<StudentBill?>(null) }
     var proofPreview by remember { mutableStateOf<KirimanUang?>(null) }
     var rejectTarget by remember { mutableStateOf<KirimanUang?>(null) }
 
@@ -467,6 +474,67 @@ fun KirimanUangScreen(vm: MainViewModel) {
                         }
                     }
 
+                    if (canSend && isWali && unpaidBills.isNotEmpty()) {
+                        item(key = "unpaid_bills_banner") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = StatusWarningBg,
+                                modifier = Modifier.fillMaxWidth().testTag("panel_tagihan_belum_lunas")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.ReceiptLong, contentDescription = null, tint = StatusWarning, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            "Tagihan Belum Lunas (${unpaidBills.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StatusWarning
+                                        )
+                                    }
+                                    unpaidBills.take(4).forEach { bill ->
+                                        val sisa = (bill.nominal - bill.terbayar).coerceAtLeast(0L)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = PureWhite,
+                                            onClick = {
+                                                initialKeperluan = "Kirim Uang Anak"
+                                                preselectedBill = bill
+                                                showAddDialog = true
+                                            },
+                                            modifier = Modifier.fillMaxWidth().testTag("quick_pay_bill_${bill.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(bill.judulTagihan, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = Emerald900)
+                                                    Text("${bill.santriNama} • Sisa ${Formatters.formatRupiah(sisa)}", style = MaterialTheme.typography.labelSmall, color = StatusDanger)
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        initialKeperluan = "Kirim Uang Anak"
+                                                        preselectedBill = bill
+                                                        showAddDialog = true
+                                                    }
+                                                ) {
+                                                    Text("Bayar", maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (canSend) {
                         item(key = "quick_send_row") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -479,6 +547,7 @@ fun KirimanUangScreen(vm: MainViewModel) {
                                     FilledTonalButton(
                                         onClick = {
                                             initialKeperluan = opt
+                                            preselectedBill = null
                                             showAddDialog = true
                                         },
                                         modifier = Modifier.testTag("quick_send_${opt.lowercase().replace(" ", "_")}")
@@ -737,6 +806,8 @@ fun KirimanUangScreen(vm: MainViewModel) {
     if (canSend && showAddDialog) {
         KirimUangFormDialog(
             initialKeperluan = initialKeperluan,
+            initialLinkedBill = preselectedBill,
+            unpaidBills = unpaidBills,
             allowedKeperluanOptions = allowedKeperluanOptions,
             sendCandidates = sendCandidates,
             activeRekening = activeRekening,
@@ -747,8 +818,11 @@ fun KirimanUangScreen(vm: MainViewModel) {
                 }
             },
             onLoadError = { vm.showMessage("Gagal memuat foto bukti.") },
-            onDismiss = { showAddDialog = false },
-            onSubmit = { keperluan, targetSantri, finalJenis, totalNominal, nomBulanan, nomMakan, metode, rekening, catatan, proofUri ->
+            onDismiss = {
+                showAddDialog = false
+                preselectedBill = null
+            },
+            onSubmit = { keperluan, targetSantri, finalJenis, totalNominal, nomBulanan, nomMakan, metode, rekening, catatan, proofUri, linkedBill ->
                 vm.addKirimanUang(
                     keperluan = keperluan,
                     santri = targetSantri,
@@ -759,9 +833,11 @@ fun KirimanUangScreen(vm: MainViewModel) {
                     metode = metode,
                     rekening = rekening,
                     catatan = catatan,
-                    buktiUri = proofUri
+                    buktiUri = proofUri,
+                    linkedBill = linkedBill
                 )
                 showAddDialog = false
+                preselectedBill = null
             }
         )
     }
@@ -945,6 +1021,10 @@ private fun KirimanUangCard(
                 }
                 val (bg, fg) = semanticStatusColors(item.status)
                 StatusPill(item.status, bg, fg)
+            }
+
+            if (item.linkedBillTitle.isNotBlank()) {
+                StatusPill("Tagihan: ${item.linkedBillTitle}", StatusWarningBg, StatusWarning)
             }
 
             if (item.rekeningTujuan.isNotBlank()) {
@@ -1455,6 +1535,8 @@ private fun RekeningDanMutasiTab(
 @Composable
 private fun KirimUangFormDialog(
     initialKeperluan: String,
+    initialLinkedBill: StudentBill?,
+    unpaidBills: List<StudentBill>,
     allowedKeperluanOptions: List<String>,
     sendCandidates: List<com.example.data.model.Santri>,
     activeRekening: List<RekeningPesantren>,
@@ -1472,16 +1554,27 @@ private fun KirimUangFormDialog(
         metode: String,
         rekening: RekeningPesantren?,
         catatan: String,
-        proofUri: String
+        proofUri: String,
+        linkedBill: StudentBill?
     ) -> Unit
 ) {
     val context = LocalContext.current
-    var keperluan by remember(initialKeperluan) { mutableStateOf(initialKeperluan) }
-    var selectedIdx by remember { mutableStateOf(0) }
-    var jenisAnak by remember { mutableStateOf(SantriFinanceHelper.KATEGORI_BULANAN) }
+    var keperluan by remember(initialKeperluan, initialLinkedBill?.id) {
+        mutableStateOf(if (initialLinkedBill != null) "Kirim Uang Anak" else initialKeperluan)
+    }
+    var selectedBill by remember(initialLinkedBill?.id) { mutableStateOf(initialLinkedBill) }
+    var selectedIdx by remember(initialLinkedBill?.id) {
+        val idx = initialLinkedBill?.let { b -> sendCandidates.indexOfFirst { it.id == b.santriId }.takeIf { it >= 0 } } ?: 0
+        mutableStateOf(idx)
+    }
+    var jenisAnak by remember(initialLinkedBill?.id) { mutableStateOf(SantriFinanceHelper.KATEGORI_BULANAN) }
     var jenisZakat by remember { mutableStateOf("Zakat Maal") }
     var jenisShodaqoh by remember { mutableStateOf("Shodaqoh Umum") }
-    var nominalStr by remember { mutableStateOf("200000") }
+    var nominalStr by remember(initialLinkedBill?.id) {
+        mutableStateOf(
+            initialLinkedBill?.let { (it.nominal - it.terbayar).coerceAtLeast(0L).toString() } ?: "200000"
+        )
+    }
     var metodeManual by remember { mutableStateOf("Transfer BSI") }
     var selectedRekId by remember { mutableStateOf(0) }
     var catatan by remember { mutableStateOf("") }
@@ -1511,11 +1604,22 @@ private fun KirimUangFormDialog(
     }
 
     val totalNominal = nominalStr.toLongOrNull() ?: 0L
-    val hasTarget = keperluan != "Kirim Uang Anak" || sendCandidates.isNotEmpty()
+    val activeBill = if (keperluan == "Kirim Uang Anak") selectedBill else null
+    val billRemaining = activeBill?.let { (it.nominal - it.terbayar).coerceAtLeast(0L) } ?: Long.MAX_VALUE
+    val nominalValid = totalNominal > 0L && (activeBill == null || totalNominal <= billRemaining)
+    val hasTarget = keperluan != "Kirim Uang Anak" || sendCandidates.isNotEmpty() || activeBill != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isZakatShodaqohOnly) "Kirim Zakat / Shodaqoh" else "Kirim Uang") },
+        title = {
+            Text(
+                when {
+                    activeBill != null -> "Bayar Tagihan Santri"
+                    isZakatShodaqohOnly -> "Kirim Zakat / Shodaqoh"
+                    else -> "Kirim Uang"
+                }
+            )
+        },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Keperluan Pengiriman:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -1523,7 +1627,10 @@ private fun KirimUangFormDialog(
                     items(allowedKeperluanOptions, key = { "dlg_kp_$it" }) { opt ->
                         FilterChip(
                             selected = keperluan == opt,
-                            onClick = { keperluan = opt },
+                            onClick = {
+                                keperluan = opt
+                                if (opt != "Kirim Uang Anak") selectedBill = null
+                            },
                             label = { Text(opt) }
                         )
                     }
@@ -1531,7 +1638,34 @@ private fun KirimUangFormDialog(
 
                 when (keperluan) {
                     "Kirim Uang Anak" -> {
-                        if (sendCandidates.isNotEmpty()) {
+                        if (unpaidBills.isNotEmpty()) {
+                            Text("Tautkan ke Tagihan Belum Lunas (Opsional):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item(key = "bill_none") {
+                                    FilterChip(
+                                        selected = selectedBill == null,
+                                        onClick = { selectedBill = null },
+                                        label = { Text("Kiriman Bebas") }
+                                    )
+                                }
+                                items(unpaidBills, key = { "dlg_bill_${it.id}" }) { b ->
+                                    val sisa = (b.nominal - b.terbayar).coerceAtLeast(0L)
+                                    FilterChip(
+                                        selected = selectedBill?.id == b.id,
+                                        onClick = {
+                                            selectedBill = b
+                                            jenisAnak = SantriFinanceHelper.KATEGORI_BULANAN
+                                            nominalStr = sisa.toString()
+                                            val matchIdx = sendCandidates.indexOfFirst { it.id == b.santriId }
+                                            if (matchIdx >= 0) selectedIdx = matchIdx
+                                        },
+                                        label = { Text("${b.judulTagihan.take(18)} (${Formatters.formatRupiahCompact(sisa)})") }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (sendCandidates.isNotEmpty() && selectedBill == null) {
                             Text("Pilih Anak / Santri:", style = MaterialTheme.typography.labelMedium)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(sendCandidates.indices.toList(), key = { "snt_$it" }) { i ->
@@ -1543,18 +1677,30 @@ private fun KirimUangFormDialog(
                                 }
                             }
                         }
-                        Text("Jenis Uang Santri (Tidak Digabung):", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(SantriFinanceHelper.transferOptions, key = { "ja_$it" }) { j ->
-                                FilterChip(
-                                    selected = jenisAnak == j,
-                                    onClick = { jenisAnak = j },
-                                    label = { Text(j) },
-                                    modifier = Modifier.testTag("jenis_anak_${j.lowercase().replace(" ", "_")}")
-                                )
+                        if (selectedBill == null) {
+                            Text("Jenis Uang Santri (Tidak Digabung):", style = MaterialTheme.typography.labelMedium)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(SantriFinanceHelper.transferOptions, key = { "ja_$it" }) { j ->
+                                    FilterChip(
+                                        selected = jenisAnak == j,
+                                        onClick = { jenisAnak = j },
+                                        label = { Text(j) },
+                                        modifier = Modifier.testTag("jenis_anak_${j.lowercase().replace(" ", "_")}")
+                                    )
+                                }
+                            }
+                        } else {
+                            val b = selectedBill!!
+                            val sisa = (b.nominal - b.terbayar).coerceAtLeast(0L)
+                            Surface(shape = RoundedCornerShape(10.dp), color = StatusWarningBg, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Membayar: ${b.judulTagihan}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = StatusWarning)
+                                    Text("Santri: ${b.santriNama} • Sisa: ${Formatters.formatRupiah(sisa)}", style = MaterialTheme.typography.labelSmall, color = Emerald900)
+                                }
                             }
                         }
-                        if (sendCandidates.isNotEmpty()) {
+
+                        if (sendCandidates.isNotEmpty() && selectedBill == null) {
                             val targetName = sendCandidates.getOrElse(selectedIdx) { sendCandidates.first() }.namaLengkap
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -1570,14 +1716,31 @@ private fun KirimUangFormDialog(
                                 )
                             }
                         }
-                        OutlinedTextField(
-                            value = nominalStr,
-                            onValueChange = { nominalStr = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Nominal $jenisAnak (Rp)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("input_nominal_kiriman_anak")
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = nominalStr,
+                                onValueChange = { nominalStr = it.filter { ch -> ch.isDigit() } },
+                                label = { Text(if (activeBill != null) "Nominal Bayar Tagihan (Rp)" else "Nominal $jenisAnak (Rp)") },
+                                supportingText = if (activeBill != null) {
+                                    {
+                                        Text(
+                                            if (totalNominal > billRemaining) "Melebihi sisa ${Formatters.formatRupiah(billRemaining)}"
+                                            else "Bisa diubah untuk cicilan / sebagian",
+                                            color = if (totalNominal > billRemaining) StatusDanger else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else null,
+                                isError = activeBill != null && totalNominal > billRemaining,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("input_nominal_kiriman_anak")
+                            )
+                            if (activeBill != null) {
+                                FilledTonalButton(onClick = { nominalStr = billRemaining.toString() }) {
+                                    Text("Penuh", maxLines = 1)
+                                }
+                            }
+                        }
                     }
                     "Zakat" -> {
                         Text("Jenis Zakat:", style = MaterialTheme.typography.labelMedium)
@@ -1718,14 +1881,14 @@ private fun KirimUangFormDialog(
         },
         confirmButton = {
             Button(
-                enabled = totalNominal > 0L && proofUri.isNotBlank() && hasTarget,
+                enabled = nominalValid && proofUri.isNotBlank() && hasTarget,
                 onClick = {
                     val finalJenis = when (keperluan) {
                         "Zakat" -> jenisZakat
                         "Shodaqoh" -> jenisShodaqoh
                         else -> jenisAnak
                     }
-                    val targetSantri = if (keperluan == "Kirim Uang Anak") sendCandidates[selectedIdx] else null
+                    val targetSantri = if (keperluan == "Kirim Uang Anak") sendCandidates.getOrNull(selectedIdx) else null
                     val finalMetode = selectedRekening?.let {
                         RekeningChannels.paymentMethodLabel(it.namaBank, it.tipeAkun)
                     } ?: metodeManual
@@ -1734,12 +1897,13 @@ private fun KirimUangFormDialog(
                         targetSantri,
                         finalJenis,
                         totalNominal,
-                        0L,
-                        0L,
+                        activeBill?.komponenBulanan ?: 0L,
+                        activeBill?.komponenUangMakan ?: 0L,
                         finalMetode,
                         selectedRekening,
                         catatan,
-                        proofUri
+                        proofUri,
+                        activeBill
                     )
                 },
                 modifier = Modifier.testTag("submit_kirim_uang")
